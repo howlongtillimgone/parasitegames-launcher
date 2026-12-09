@@ -1,0 +1,8 @@
+bin/
+obj/
+dist/
+tests/work/
+*.user
+.vs/
+signing.json
+

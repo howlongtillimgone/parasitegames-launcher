@@ -1,0 +1,141 @@
+{
+ "game": "blackthorn",
+ "list": [
+  {
+   "id": "ch1_done",
+   "name": "The Arrival",
+   "description": "Finish Chapter One.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 100
+  },
+  {
+   "id": "ch2_done",
+   "name": "The Forgotten Ward",
+   "description": "Finish Chapter Two.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 100
+  },
+  {
+   "id": "ch3_done",
+   "name": "Beneath Blackthorn",
+   "description": "Finish Chapter Three.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 100
+  },
+  {
+   "id": "lights_on",
+   "name": "Lights On",
+   "description": "Restore the power in the main building.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 20
+  },
+  {
+   "id": "side_a",
+   "name": "Side A",
+   "description": "Play her cassette.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 20
+  },
+  {
+   "id": "bed_twelve",
+   "name": "Bed Twelve",
+   "description": "Find bed 12.",
+   "secret": true,
+   "hint": "Something on Ward C is waiting to be found.",
+   "gamerscore": 30
+  },
+  {
+   "id": "master_reel",
+   "name": "The Master Reel",
+   "description": "Play Harrow's master reel.",
+   "secret": true,
+   "hint": "Listen to what he recorded.",
+   "gamerscore": 30
+  },
+  {
+   "id": "not_her_voice",
+   "name": "Not Her Voice",
+   "description": "Get away from her the first time she hunts you.",
+   "secret": true,
+   "hint": "Survive the first time you're hunted.",
+   "gamerscore": 30
+  },
+  {
+   "id": "full_pressure",
+   "name": "Full Pressure",
+   "description": "Restore the plant.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 30
+  },
+  {
+   "id": "counting_stairs",
+   "name": "Counting Stairs",
+   "description": "Find the right door on Doyle's stair.",
+   "secret": true,
+   "hint": "Go further down than the building goes.",
+   "gamerscore": 30
+  },
+  {
+   "id": "paper_trail",
+   "name": "Paper Trail",
+   "description": "Find every document, recording and photograph in Chapter One.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 50
+  },
+  {
+   "id": "ward_records",
+   "name": "Ward Records",
+   "description": "Find every document in Chapter Two.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 50
+  },
+  {
+   "id": "session_notes",
+   "name": "Session Notes",
+   "description": "Find every document and recording in Chapter Three.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 50
+  },
+  {
+   "id": "whole_story",
+   "name": "The Whole Story",
+   "description": "Find every piece of evidence in all three chapters.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 100
+  },
+  {
+   "id": "out_of_the_dark",
+   "name": "Out of the Dark",
+   "description": "Finish Chapter Two without being caught, on Standard or Hardcore.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 75
+  },
+  {
+   "id": "unseen",
+   "name": "Unseen",
+   "description": "Finish Chapter Three without being caught, on Standard or Hardcore.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 75
+  },
+  {
+   "id": "hardcore",
+   "name": "Hardcore",
+   "description": "Finish all three chapters on Hardcore.",
+   "secret": false,
+   "hint": "",
+   "gamerscore": 110
+  }
+ ]
+}

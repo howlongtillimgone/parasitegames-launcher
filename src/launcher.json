@@ -1,0 +1,4 @@
+{
+  "_about": "Where the launcher finds the ParasiteGames bot: its server (Azure VM, https through Caddy). For testing against the bot on the studio PC, run with --api http://localhost:8792.",
+  "api": "https://launcher.parasitegames.studio"
+}

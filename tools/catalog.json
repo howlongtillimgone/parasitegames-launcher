@@ -1,0 +1,77 @@
+{
+  "_about": "The launcher's game list. Lives at the top of the private releases repo as catalog.json (tools/publish.ps1 -What catalog uploads it); the bot reads it every 5 minutes. Roblox games need only their universe and place ids: everything else (name, description, players, pictures) comes from Roblox's API. PC games name the release tag prefix and how their Inno Setup installer is found once installed.",
+  "games": [
+    {
+      "key": "rngquest",
+      "name": "RNG Quest",
+      "type": "roblox",
+      "universe": 10767876958,
+      "place": 106640367369716,
+      "accent": "#d4a52c",
+      "tagline": "Roll, fight, collect."
+    },
+    {
+      "key": "blackthorn-roblox",
+      "name": "Blackthorn",
+      "subtitle": "Roblox preview",
+      "family": "blackthorn",
+      "edition": "Roblox preview",
+      "type": "roblox",
+      "universe": 10777843545,
+      "place": 98552389932862,
+      "accent": "#ba1c18",
+      "tagline": "The free preview on Roblox."
+    },
+    {
+      "key": "blackthorn-pc",
+      "name": "Blackthorn",
+      "subtitle": "PC test build",
+      "family": "blackthorn",
+      "edition": "PC test build",
+      "type": "pc",
+      "testers_only": true,
+      "tag_prefix": "blackthorn-pc-v",
+      "xbox": {"tag_prefix": "blackthorn-xbox-v", "identity": "Blackthorn", "name": "Xbox test build"},
+      "accent": "#8a0f0c",
+      "tagline": "Closed test. Confidential: please don't share it or post footage outside the server.",
+      "install": {
+        "kind": "inno",
+        "app_id": "{F7400B3A-1066-4178-8086-946ADF45CAB9}",
+        "exe": "Blackthorn.exe",
+        "args": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS"
+      },
+      "terms": "This is a confidential TEST BUILD of Blackthorn by ParasiteGames. It is not the finished game.\n\n- Don't share the build, its files, screenshots or footage outside the ParasiteGames Discord server.\n- Don't stream or record it for anyone outside the server.\n- It may crash, lose progress or change completely between builds.\n- Your access ends when your Blackthorn Tester role does.\n\nBy installing it you agree to these terms (the full text is in TEST BUILD - READ ME.txt in the game's folder).",
+      "gallery": [
+        {
+          "path": "media/blackthorn-pc/01_lights_on_stair.jpg",
+          "caption": "The main stair"
+        },
+        {
+          "path": "media/blackthorn-pc/02_torch_only_stair.jpg",
+          "caption": "Torch only"
+        },
+        {
+          "path": "media/blackthorn-pc/03_lights_on_waiting_corner.jpg",
+          "caption": "The waiting room"
+        },
+        {
+          "path": "media/blackthorn-pc/04_lights_on_from_corner.jpg",
+          "caption": "Reception, after hours"
+        },
+        {
+          "path": "media/blackthorn-pc/05_door_opening.jpg",
+          "caption": "A door that wasn't open before"
+        },
+        {
+          "path": "media/blackthorn-pc/06_note.jpg",
+          "caption": "Notice to Visitors (rev. 1986)"
+        },
+        {
+          "path": "media/blackthorn-pc/07_portrait.jpg",
+          "caption": "A portrait"
+        }
+      ],
+      "trailers": []
+    }
+  ]
+}

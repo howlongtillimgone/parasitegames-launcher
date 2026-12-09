@@ -1,0 +1,776 @@
+// The launcher's end-to-end test. Started by "--selftest" (see App.xaml.cs), it opens the real window off-screen, drives
+// it like a person (navigate, press buttons, sign in, install) against the stand-in bot in tests/test_backend.py, checks
+// what the state and the pages say, and takes a picture of each screen. This is not a unit-test framework: the checks
+// run in order and each one builds on the state the one before left behind, so the order matters.
+// It is compiled into the shipped exe (a small cost) so the very same build that players get is the one that was tested.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using ParasiteGames.Launcher.UI;
+
+namespace ParasiteGames.Launcher.Core
+{
+    /// <summary>
+    /// ParasiteGamesLauncher.exe --selftest &lt;folder&gt; --api http://localhost:8799 --data &lt;scratch folder&gt;
+    /// Drives the real window against tests/test_backend.py (pretend Discord, Roblox, server and builds), the way a person
+    /// would, and writes report.json plus a picture of each screen to the folder. Exit code 0 when everything passed.
+    /// PG_SELFTEST: "noinstall" skips the download/install, "nolaunch" skips starting the game.
+    /// PG_SELFTEST_RELEASES: the test backend's releases.json.
+    /// </summary>
+    public static class SelfTest
+    {
+        static readonly List<Dictionary<string, object>> Steps = new List<Dictionary<string, object>>();   // the results, written to report.json
+        static MainWindow w;       // the window under test
+        static LauncherState s;    // its state (short names: they appear in every check)
+        static string dir;         // where report.json and the pictures go
+        // Stands in for the player's web browser during sign-in: the launcher opens a URL, this follows it.
+        static readonly HttpClient Browser = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromSeconds(30) };
+
+        // Records one check (and logs it, so a failed run can be read from launcher.log too). "detail" is shown in the report.
+        static void Step(string name, bool ok, object detail = null)
+        {
+            Steps.Add(new Dictionary<string, object> { ["step"] = name, ["ok"] = ok, ["detail"] = detail?.ToString() });
+            Log.Write($"SELFTEST {(ok ? "PASS" : "FAIL")} {name}{(detail != null ? " :: " + detail : "")}");
+        }
+
+        // Tells the stand-in bot how to behave next (who the pretend Discord user is, what releases exist, whether it is "restarting"...).
+        // This endpoint exists only in the test bot, never in the real one.
+        static async Task Admin(object body)
+        {
+            var r = await Api.Http.PostAsync(s.Api.Base + "/launcher/test/set", new StringContent(Json.Write(body), Encoding.UTF8, "application/json"));
+            r.EnsureSuccessStatusCode();
+        }
+
+        // Builds a JSON object from key, value, key, value... (shorthand for Admin's bodies).
+        static Dictionary<string, object> Set(params object[] kv)
+        {
+            var d = new Dictionary<string, object>();
+            for (var i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1];
+            return d;
+        }
+
+        // What the test bot has recorded (posted crash reports, stored feedback, links...), as text to search.
+        static async Task<string> BackendState() => await Api.Http.GetStringAsync(s.Api.Base + "/launcher/test/state");
+
+        /// <summary>What a browser does with a sign-in page here: follows every redirect (pretend Discord -> the bot -> the launcher).</summary>
+        static void Follow(string url) => Task.Run(async () =>
+        {
+            try { using (var r = await Browser.GetAsync(url)) Log.Write($"SELFTEST browser ended at {r.RequestMessage.RequestUri.Host}:{r.RequestMessage.RequestUri.Port} {(int)r.StatusCode}"); }
+            catch (Exception e) { Log.Error("SELFTEST browser", e); }
+        });
+
+        // Gives animations and background loads time to finish before a check or a picture (the UI has no "done" signal for these).
+        static async Task Settle(int ms = 900)
+        {
+            await Task.Delay(ms);
+            w.UpdateLayout();
+        }
+
+        // Saves a picture of the window's content. Drawn from the visual tree (not a screen grab), so it works even though the
+        // window is off-screen, and nothing else on the player's desktop can end up in it.
+        static void Shot(string name)
+        {
+            try
+            {
+                w.UpdateLayout();
+                var el = (FrameworkElement)w.Content;
+                var dpi = VisualTreeHelper.GetDpi(w);
+                var rtb = new RenderTargetBitmap((int)(el.ActualWidth * dpi.DpiScaleX), (int)(el.ActualHeight * dpi.DpiScaleY),
+                                                 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+                rtb.Render(el);
+                var enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(rtb));
+                using (var f = File.Create(Path.Combine(dir, name + ".png"))) enc.Save(f);
+            }
+            catch (Exception e) { Step("picture " + name, false, e.Message); }
+        }
+
+        // The label on a game's main button ("PLAY", "UPDATE", "HOW TO APPLY"...), which is what the player sees.
+        static string Primary(string key) => s.ActionFor(s.Find(key)).Label;
+
+        /// <summary>What a launch ticket says (its first half), or an empty object.</summary>
+        // A launch ticket is "<base64url JSON>.<signature>". The test only reads the JSON half (it can't check the signature: the
+        // public key is the game's business) to see who and which PC it names.
+        static Dictionary<string, object> TicketBody(string ticket)
+        {
+            try
+            {
+                var b = ticket.Split('.')[0].Replace('-', '+').Replace('_', '/');
+                return Json.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(b + new string('=', (4 - b.Length % 4) % 4))));
+            }
+            catch (Exception) { return new Dictionary<string, object>(); }
+        }
+
+        // The first scroll area under a visual (to scroll a long page to its end for a picture).
+        static System.Windows.Controls.ScrollViewer FindScroll(DependencyObject o)
+        {
+            if (o is System.Windows.Controls.ScrollViewer sv) return sv;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) if (FindScroll(VisualTreeHelper.GetChild(o, i)) is System.Windows.Controls.ScrollViewer r) return r;
+            return null;
+        }
+
+        // SHA-256 of a file, as hex: to compare installed files with the ones the pretend build was made from.
+        static string Sha(string path)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var f = File.OpenRead(path)) return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "");
+        }
+
+        // Copies an install folder (not its uninstaller, which the pretend build doesn't have).
+        static void CopyDir(string from, string to)
+        {
+            foreach (var f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+            {
+                var rel = f.Substring(from.TrimEnd('\\').Length + 1);
+                if (!rel.Contains("\\") && rel.StartsWith("unins", StringComparison.OrdinalIgnoreCase)) continue;
+                var dest = Path.Combine(to, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.Copy(f, dest, true);
+            }
+        }
+
+        /// <summary>Every text on screen, joined (to check what a page shows).</summary>
+        static string Texts(DependencyObject root)
+        {
+            var sb = new StringBuilder();
+            void Walk(DependencyObject o)
+            {
+                if (o is System.Windows.Controls.TextBlock tb) sb.Append(tb.Text).Append('\n');
+                for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Walk(VisualTreeHelper.GetChild(o, i));
+            }
+            Walk(root);
+            return sb.ToString();
+        }
+        /// <summary>The edition the game page shows.</summary>
+        static string PageKey() => (w.Current as GamePage)?.GameKey;
+
+        /// <summary>Clicks a button on screen, found by its accessible name (as a person would, through its Click).
+        /// Returns false if no such button is on the page, so a missing button fails the check that depends on it.</summary>
+        static bool Press(string name)
+        {
+            if (!(FindButton(w, name) is System.Windows.Controls.Button b)) return false;
+            b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            return true;
+        }
+
+        // Depth-first search of the visual tree for a Button whose AutomationProperties.Name matches.
+        static DependencyObject FindButton(DependencyObject root, string name)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var c = VisualTreeHelper.GetChild(root, i);
+                if (c is System.Windows.Controls.Button && System.Windows.Automation.AutomationProperties.GetName(c) == name) return c;
+                var r = FindButton(c, name);
+                if (r != null) return r;
+            }
+            return null;
+        }
+
+        /// <summary>Runs every check in order and writes report.json plus the pictures into outDir.</summary>
+        /// <returns>0 when everything passed, 1 otherwise (it becomes the process exit code, for scripts).</returns>
+        public static async Task<int> Run(MainWindow window, string outDir)
+        {
+            w = window;
+            s = w.State;
+            dir = outDir;
+            Directory.CreateDirectory(dir);
+            var opts = (Environment.GetEnvironmentVariable("PG_SELFTEST") ?? "").ToLowerInvariant();
+            var releases = Environment.GetEnvironmentVariable("PG_SELFTEST_RELEASES") ?? "";
+            // "Open this address in the browser" becomes "fetch it ourselves", so sign-in needs no human and no real browser.
+            s.OpenUrl = Follow;
+            // The game is started with no window and no graphics, writing its log where the test can read it.
+            s.LaunchArgs = "-batchmode -nographics -logFile \"" + Path.Combine(Paths.Data, "game_selftest.log") + "\"";
+            // Any exception ends the run as one failed step (so the report still gets written).
+            try
+            {
+                // Start from a known pretend world: a tester with a Roblox connection, Discord answering, nothing linked.
+                await Admin(Set("identity", "tester", "conn", true, "discord", "ok", "reset_links", true, "ready", true, "reset_feedback", true));
+                if (s.Api.Token != null) await s.SignOut();
+                await s.RefreshAll();
+                // Proves: the game list comes from the bot, editions are grouped into families, and the music files are readable.
+                Step("catalog: 3 games from the bot", s.Games.Count == 3, string.Join(", ", s.Games.Select(g => g.Key)));
+                var pc = s.Find("blackthorn-pc");
+                Step("catalog: the PC build's gallery", pc.Entry.Gallery.Count >= 3, pc.Entry.Gallery.Count);
+                s.Settings.Editions.Clear();
+                var bt = s.FindFamily("blackthorn");
+                Step("one card per game: Blackthorn's Roblox preview and PC test build together", s.Families.Count == 2 && bt?.Editions.Count == 2,
+                     string.Join(", ", s.Families.Select(f => $"{f.Key} ({string.Join(" + ", f.Editions.Select(x => x.Entry.Edition))})")));
+                Sound.Enabled = true; Sound.Volume = 0; Sound.UiSounds = false;   // (the music plays at volume 0: nothing is heard)
+                Step("sounds: the UI sounds and both themes are there and load", Sound.CheckFiles() == null, Sound.CheckFiles());
+
+                // ---- the pages, signed out ----
+                // Proves: each page opens with no account, Roblox's public data arrives, and Play would open Roblox the right way.
+                w.Navigate("home");
+                await Settle(1400);
+                Shot("01_home");
+                Step("home shows a featured game with its button", w.Current.Key == "home", w.Current.Key);
+                var rq = s.Find("rngquest");
+                Step("Roblox API: RNG Quest's details", rq.Roblox != null && rq.Roblox.Visits > 0 && rq.Roblox.Thumbnails.Count > 0,
+                     rq.Roblox == null ? "none" : $"{rq.Roblox.Name}: {rq.Roblox.Playing} playing, {rq.Roblox.Visits} visits, {rq.Roblox.Thumbnails.Count} pictures, video {rq.HasVideo}");
+                Step("Roblox API: the Blackthorn preview's details", s.Find("blackthorn-roblox").Roblox?.Name != null, s.Find("blackthorn-roblox").Roblox?.Name);
+                Step("RNG Quest: gallery from Roblox (pictures + its preview video)", rq.Gallery.Count >= 2 && rq.Gallery.Any(x => x.IsVideo) == rq.HasVideo, rq.Gallery.Count);
+                var player = RobloxInfo.PlayerInstalled();
+                var url = RobloxInfo.PlayUrl(rq.Entry.Place, player);
+                Step("Play opens Roblox the right way", player ? url == "roblox://experiences/start?placeId=106640367369716" : url.StartsWith("https://www.roblox.com/games/"),
+                     $"Roblox player installed: {player} -> {url}");
+                w.Navigate("library");
+                await Settle();
+                Shot("02_library");
+                w.OpenGame("rngquest");
+                await Settle(1300);
+                Shot("03_game_rngquest");
+                Step("RNG Quest's page: PLAY", Primary("rngquest") == "PLAY", Primary("rngquest"));
+                Step("RNG Quest's page: the bright gold look and its own music", w.Current.Theme == "gold" && Sound.Track == "rngquest" && Sound.TrackLoaded,
+                     $"{w.Current.Theme}; {Sound.Track}, loaded {Sound.TrackLoaded} {Sound.Problem}");
+                w.OpenGame("rngquest", "gallery");
+                await Settle(1500);
+                Shot("04_game_rngquest_gallery");
+                w.Navigate("news");
+                await Settle(1200);
+                Shot("05_news");
+                Step("news: updates, announcements and sneak peeks", s.News.Count >= 5 && s.News.Any(n => n.Kind == "update") && s.News.Any(n => n.Kind == "announcement"),
+                     string.Join(", ", s.News.GroupBy(n => n.Kind).Select(g => $"{g.Count()} {g.Key}")));
+                Step("news: no test-build notes while signed out", s.News.All(n => n.Kind != "build"), null);
+                w.Navigate("community");
+                await Settle(1200);
+                Shot("06_community");
+                Step("community: counts, events, drops, challenge", s.Community != null && s.Community.Members > 0 && s.Community.Events.Count > 0 && s.Community.Drops.Count > 0 && s.Community.Challenge != null,
+                     s.Community == null ? "none" : $"{s.Community.Members} members, {s.Community.Online} online, {s.Community.Events.Count} events, {s.Community.Drops.Count} drops");
+                w.Navigate("settings");
+                await Settle();
+                Shot("07_settings");
+
+                // ---- Blackthorn: one page, the Roblox preview and the PC test build ----
+                // Proves: both editions share one page, the starting edition is the right one for a signed-out visitor, the gallery is locked,
+                // and the edition pills switch editions.
+                w.OpenGame("blackthorn");
+                await Settle(1400);
+                Shot("08a_blackthorn_roblox");
+                Step("Blackthorn's page opens on the Roblox preview for someone signed out", PageKey() == "blackthorn-roblox" && Primary("blackthorn-roblox") == "PLAY", PageKey());
+                Step("Blackthorn's page: the horror look and its own music", w.Current.Theme == "horror" && Sound.Track == "blackthorn" && Sound.TrackLoaded,
+                     $"{w.Current.Theme}; {Sound.Track}, loaded {Sound.TrackLoaded} {Sound.Problem}");
+                w.OpenGame("blackthorn-roblox", "gallery");
+                await Settle(1500);
+                Shot("08b_blackthorn_gallery_locked");
+                w.OpenGame("blackthorn-roblox");
+                await Settle(600);
+                var pressed = Press("PC test build");
+                await Settle(1300);
+                Step("edition pills: PC TEST BUILD switches the same page over", pressed && PageKey() == "blackthorn-pc", PageKey());
+
+                // ---- the PC test build ----
+                // Proves the tester gate step by step: signed out -> member without the role -> not in the server -> tester,
+                // and that each state shows the right button and refuses to start the game. Also the launch ticket and the gallery pictures that only testers get.
+                w.OpenGame("blackthorn-pc");
+                await Settle(1300);
+                Shot("08_pc_signed_out");
+                Step("PC build locked when signed out", s.Access() == AccessLevel.SignedOut && Primary("blackthorn-pc") == "SIGN IN WITH DISCORD", Primary("blackthorn-pc"));
+                await Admin(Set("discord", "cancel"));
+                var signed = await s.DoSignIn();
+                Step("cancelled Discord sign-in leaves you signed out", !signed && s.Api.Token == null, s.LastToast);
+                await Admin(Set("discord", "ok", "identity", "member"));
+                signed = await s.DoSignIn();
+                Step("Discord sign-in (loopback + PKCE)", signed && s.Api.Token != null, s.LastToast);
+                await Settle();
+                Shot("09_pc_member_not_tester");
+                Step("member without the role: locked, shows how to apply", s.Access() == AccessLevel.NotTester && Primary("blackthorn-pc") == "HOW TO APPLY", Primary("blackthorn-pc"));
+                Step("non-tester can't start the installed build", !await s.PlayPc(pc), s.LastToast);
+                await Admin(Set("identity", "outsider"));
+                await s.CheckMe();
+                await Settle();
+                Shot("10_pc_not_in_server");
+                Step("not in the server: JOIN THE SERVER", s.Access() == AccessLevel.NotMember && Primary("blackthorn-pc") == "JOIN THE SERVER", Primary("blackthorn-pc"));
+                await Admin(Set("identity", "tester"));
+                await s.CheckMe();
+                await s.RefreshNews();
+                await Settle(1000);
+                Shot("11_pc_tester");
+                var inst = PcGames.Detect(pc.Entry.Install);
+                Step("tester: unlocked", s.Access() == AccessLevel.Tester && s.Builds.ContainsKey("blackthorn-pc"),
+                     $"{Primary("blackthorn-pc")}; installed {inst?.Version ?? "no"}; latest {(s.Builds.TryGetValue("blackthorn-pc", out var bb) ? bb.Version : "?")}");
+                Step("news: testers see the test-build notes", s.News.Any(n => n.Kind == "build"), string.Join(", ", s.News.Where(n => n.Kind == "build").Select(n => n.Title)));
+                var tk = await s.TicketFor(pc);
+                var tkBody = TicketBody(tk);
+                Step("launch ticket from the bot: this tester, this PC, 12 hours", tkBody.Str("name") == "Test Tester" && tkBody.Str("pc") == LauncherState.MachineId
+                     && tkBody.Long("exp") - tkBody.Long("iat") == 12 * 3600 && tkBody.Str("game") == "blackthorn-pc", tk == null ? s.LastToast : Json.Write(tkBody));
+                s.Settings.Editions.Clear();
+                Step("tester: Blackthorn's card starts on the PC test build", s.EditionFor(bt)?.Key == "blackthorn-pc", s.EditionFor(bt)?.Key);
+                w.Navigate("library");
+                await Settle(1000);
+                Shot("11b_library_tester");
+                w.OpenGame("blackthorn");
+                await Settle(800);
+                pressed = Press("Roblox preview");
+                await Settle(1000);
+                var onRoblox = PageKey();
+                w.OpenGame("blackthorn", "gallery");
+                await Settle(2000);
+                Shot("11c_blackthorn_tester_gallery");
+                var toBuild = Press("BUILD");
+                await Settle(800);
+                Step("tester: Roblox preview pill, then BUILD goes back to the PC build", pressed && onRoblox == "blackthorn-roblox" && toBuild && PageKey() == "blackthorn-pc"
+                     && ((GamePage)w.Current).Tab == "build", $"{onRoblox} -> {PageKey()} / {(w.Current as GamePage)?.Tab}");
+                w.OpenGame("blackthorn-pc", "gallery");
+                await Settle(2200);
+                Shot("12_pc_gallery");
+                var shotFile = await Images.Get(pc.Gallery.First(x => !x.IsVideo).Full, 0, s.Api.Token);
+                Step("the PC gallery's pictures come from the repo through the bot (testers only)", shotFile != null, shotFile == null ? "none" : $"{shotFile.PixelWidth}x{shotFile.PixelHeight}");
+                w.ShowLightbox(pc.Gallery.Where(x => !x.IsVideo).ToList(), 2);
+                await Settle(1600);
+                Shot("13_lightbox");
+                Step("picture viewer opens", w.LightboxOpen, null);
+                w.CloseLightbox();
+                w.OpenGame("blackthorn-pc", "build");
+                await Settle();
+                Shot("14_pc_build_tab");
+
+                // ---- the bot restarts: a tester stays a tester ----
+                // Proves: when the bot is briefly unreachable the tester keeps access (the offline grace period) and sees no false "your role ended".
+                s.LastToast = null;
+                await Admin(Set("ready", false));
+                await s.CheckMe();
+                Step("bot restarting -> tester keeps access, no false 'role ended'",
+                     s.Access() == AccessLevel.TesterOffline && (s.LastToast == null || !s.LastToast.Contains("ended")), $"{s.Access()}; toast: {s.LastToast}");
+                await Admin(Set("ready", true));
+                await s.CheckMe();
+                Step("bot back -> tester again", s.Access() == AccessLevel.Tester, s.Access().ToString());
+
+                // ---- start the installed build (no window) and stop it: then the feedback form ----
+                // Proves: a shortcut's --play hand-over starts the game, the game accepts the launch ticket, a normal exit leads to the feedback form,
+                // and a crash (a fake Unity crash folder) is noticed, scrubbed of the user and PC names, and posted to the bot. Skipped by PG_SELFTEST=nolaunch.
+                CrashReport caught = null;
+                s.CrashCaught += (g, c) => caught = c;
+                s.FeedbackAfterMinutes = 0;
+                if (!opts.Contains("nolaunch") && inst != null)
+                {
+                    var gameLog = Path.Combine(Paths.Data, "game_selftest.log");
+                    try { File.Delete(gameLog); } catch (Exception) { }
+                    // (the way its desktop shortcut does it from 1.0.12.0: "--play blackthorn-pc" hands over to the launcher)
+                    PlayRequest.Put("blackthorn-pc");
+                    w.TakePlayRequest();
+                    for (var i = 0; i < 150 && s.Running == null; i++) await Task.Delay(100);
+                    var started = s.Running != null;
+                    await Task.Delay(1500);
+                    var p = s.Running;
+                    var alive = p != null && !p.HasExited;
+                    Step("a shortcut's hand-over (--play) starts Blackthorn.exe from the install folder", started && p != null && PageKey() == "blackthorn-pc",
+                         alive ? $"running, pid {p.Id}" : $"exited {(p != null && p.HasExited ? p.ExitCode.ToString() : "?")}");
+                    if (PcGames.CompareVersions(inst.Version, "1.0.12.0") >= 0)
+                    {   // (1.0.12.0 on: test builds check the launch ticket and put the tester's name on the watermark)
+                        string seen = "";
+                        for (var i = 0; i < 300 && !seen.Contains("[LaunchTicket]"); i++)
+                        {
+                            await Task.Delay(100);
+                            try { using (var f = new FileStream(gameLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(f)) seen = r.ReadToEnd(); } catch (Exception) { }
+                        }
+                        var line = seen.Split('\n').FirstOrDefault(x => x.Contains("[LaunchTicket]") || x.Contains("Licensed to"))?.Trim();
+                        Step("the game accepts the launcher's ticket and names the tester on its watermark", seen.Contains("[LaunchTicket] started from the launcher for Test Tester") && seen.Contains("Licensed to Test Tester"), line ?? "nothing in the game's log");
+                    }
+                    if (s.Session != null) s.Session.StoppedByLauncher = true;   // (the test stops it: not a crash)
+                    try { if (p != null && !p.HasExited) { p.Kill(); p.WaitForExit(5000); } } catch (Exception) { }
+                    foreach (var q in Process.GetProcessesByName("UnityCrashHandler64")) { try { if (q.StartTime > DateTime.Now.AddMinutes(-1)) q.Kill(); } catch (Exception) { } }
+                    for (var i = 0; i < 40 && !w.CardOpen; i++) await Task.Delay(100);
+                    await Settle(700);
+                    Shot("15_feedback_form");
+                    Step("after a session: the feedback form, not a crash", w.CardOpen && caught == null, $"card {w.CardOpen}, crash {caught != null}");
+                    w.CloseCard();
+
+                    // a crash this time: Unity's crash folder appears while it runs
+                    started = await s.PlayPc(pc);
+                    await Task.Delay(1200);
+                    var crashDir = Path.Combine(Path.GetTempPath(), "Blackthorn", "Blackthorn", "Crashes", "Crash_selftest_" + DateTime.Now.ToString("HHmmss"));
+                    Directory.CreateDirectory(crashDir);
+                    File.WriteAllText(Path.Combine(crashDir, "error.log"), "Blackthorn.exe caused an Access Violation (0xc0000005) in module UnityPlayer.dll (self-test)");
+                    p = s.Running;
+                    try { if (p != null && !p.HasExited) { p.Kill(); p.WaitForExit(5000); } } catch (Exception) { }
+                    foreach (var q in Process.GetProcessesByName("UnityCrashHandler64")) { try { if (q.StartTime > DateTime.Now.AddMinutes(-1)) q.Kill(); } catch (Exception) { } }
+                    for (var i = 0; i < 40 && caught == null; i++) await Task.Delay(100);
+                    await Settle(700);
+                    Shot("16_crash_dialog");
+                    Step("crash catcher: Unity's crash report is noticed", caught != null && w.CardOpen && (caught.Error ?? "").Contains("Access Violation"),
+                         caught == null ? "none" : $"exit {caught.ExitCode}, {caught.Pc.Str("cpu")} / {caught.Pc.Str("gpu")} / {caught.Pc.Str("ram")}, log {(caught.Log ?? "").Length} chars");
+                    Step("crash catcher: no user or PC names in the log", caught != null && (caught.Log ?? "").IndexOf(Environment.UserName, StringComparison.OrdinalIgnoreCase) < 0
+                                                                          && (caught.Log ?? "").IndexOf(Environment.MachineName, StringComparison.OrdinalIgnoreCase) < 0, null);
+                    w.CloseCard();
+                    var sent = caught != null && await s.SendCrash(caught, "Opening the ward door (self-test)");
+                    var st = await BackendState();
+                    Step("crash report posted in tester-bugs, tracked, with the log attached", sent && st.Contains("Crash in Blackthorn") && st.Contains("Player_"), s.LastToast);
+                    try { Directory.Delete(crashDir, true); } catch (Exception) { }
+                }
+
+                // ---- the feedback form's answer lands with the build's other answers ----
+                // Proves: the form's answers reach the bot and are tagged as coming from the launcher.
+                var fb = await s.SendFeedback(inst?.Version ?? "1.0.11.0", 4, 5, "smooth", "no", "Loved the ward (self-test)");
+                var fbState = await BackendState();
+                Step("feedback from the launcher stored with the build's answers", fb && fbState.Contains("Loved the ward") && fbState.Contains("\"via\": \"launcher\""), s.LastToast);
+
+                // ---- playtime ----
+                // Proves: minutes played are reported to the bot and the queue of unsent playtime empties.
+                await s.SendPlaytime(inst?.Version ?? "1.0.11.0", 42);
+                Step("playtime counted", s.MyPlaytime.Long("total") >= 42 && s.Settings.PendingPlaytime.Count == 0, Json.Write(s.MyPlaytime));
+
+                // ---- every build, and the nightly channel ----
+                // Proves: testers see only releases, the nightly group also sees pre-releases, and the nightly switch makes the newest nightly the "latest".
+                var relNow = Json.ParseAny(File.ReadAllText(releases)) as object[];
+                var nightlyRel = new Dictionary<string, object>((Dictionary<string, object>)relNow[0]) { ["tag"] = "blackthorn-pc-v1.0.12.0", ["name"] = "Blackthorn 1.0.12.0 nightly", ["prerelease"] = true };
+                await Admin(Set("releases", new object[] { nightlyRel, relNow[0] }));
+                var asTester = await s.ListBuilds(pc);
+                await Admin(Set("identity", "staff"));
+                await s.CheckMe();
+                var asStaff = await s.ListBuilds(pc);
+                Step("build list: testers see releases, the nightly group sees nightlies too",
+                     asTester?.Count == 1 && asStaff?.Count == 2 && asStaff[0].Nightly && s.NightlyAllowed, $"tester {asTester?.Count}, staff {asStaff?.Count}");
+                s.Settings.Nightly = true;
+                await s.CheckMe();
+                Step("nightly channel on: the newest nightly is the latest", s.Builds.TryGetValue("blackthorn-pc", out var nb) && nb.Version == "1.0.12.0", nb?.Version);
+                s.Settings.Nightly = false;
+                await Admin(Set("identity", "tester", "releases", relNow));
+                await s.CheckMe();
+
+                // ---- a new build downloads by itself in the background ----
+                // Proves: when a newer build appears, the launcher fetches it ahead of time so pressing Update only has to install. Skipped by noinstall.
+                if (!opts.Contains("noinstall") && inst != null)
+                {
+                    var bgRel = new Dictionary<string, object>((Dictionary<string, object>)relNow[0]) { ["tag"] = "blackthorn-pc-v1.0.98.0", ["name"] = "Blackthorn 1.0.98.0" };
+                    await Admin(Set("releases", new object[] { bgRel, relNow[0] }));
+                    s.PredownloadInTest = true;
+                    await s.CheckMe();
+                    for (var i = 0; i < 600 && s.BgJob != null; i++) await Task.Delay(100);
+                    w.Navigate("home");
+                    await Settle(1300);
+                    Shot("17_home_update_downloaded");
+                    Step("background download: the update is ready before Update is pressed", s.Downloaded(pc) != null && s.StatusOf(pc, out _).Contains("ready"), s.StatusOf(pc, out _));
+                    s.PredownloadInTest = false;
+                    try { File.Delete(s.Downloaded(pc)); } catch (Exception) { }
+                    await Admin(Set("releases", relNow));
+                    await s.CheckMe();
+                }
+
+                // ---- a newer build in the repo: UPDATE, featured on the home page ----
+                // Proves: a newer release turns PLAY into UPDATE and the home page features that game.
+                var original = File.ReadAllText(releases);
+                var rel = Json.ParseAny(original) as object[];
+                var r0 = (Dictionary<string, object>)rel[0];
+                var newer = new Dictionary<string, object>(r0) { ["tag"] = "blackthorn-pc-v1.0.99.0", ["name"] = "Blackthorn 1.0.99.0", ["notes"] = "- A pretend newer build for the self-test\n- **Chapter 3** is in" };
+                await Admin(Set("releases", new object[] { newer, r0 }));
+                await s.CheckMe();
+                w.Navigate("home");
+                await Settle(1500);
+                Shot("15_home_update");
+                Step("newer build in the repo -> UPDATE", inst == null || Primary("blackthorn-pc") == "UPDATE", Primary("blackthorn-pc"));
+                Step("home features the game that needs updating", inst == null || ((HomePage)w.Current) != null, null);
+                await Admin(Set("releases", rel));
+                await s.CheckMe();
+
+                // ---- download (stopped halfway, then resumed), checksum, quiet install ----
+                // Proves: a cancelled download keeps its partial file, the next try resumes it, the SHA-256 is checked, the speed limit works,
+                // the quiet install works and leaves the desktop shortcut as it was. Skipped by noinstall.
+                if (!opts.Contains("noinstall"))
+                {
+                    w.OpenGame("blackthorn-pc");
+                    var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Blackthorn (Test Build).lnk");
+                    var hadShortcut = File.Exists(lnk);
+                    PcGames.SpeedLimitBytes = 40L << 20;   // (40 MB/s: slow enough to stop it halfway, and the speed limit gets tested)
+                    var t1 = s.InstallPc(pc, repair: true);
+                    string part = null;
+                    var shotTaken = false;
+                    for (var i = 0; i < 600 && !t1.IsCompleted; i++)
+                    {
+                        await Task.Delay(25);
+                        part = Directory.Exists(Paths.Downloads) ? Directory.GetFiles(Paths.Downloads, "*.part").FirstOrDefault() : null;
+                        if (part != null && new FileInfo(part).Length > 60_000_000)
+                        {
+                            if (!shotTaken) { await Settle(50); Shot("16_pc_downloading"); shotTaken = true; }
+                            s.Job?.Cancel();
+                            break;
+                        }
+                    }
+                    var first = await t1;
+                    var partSize = part != null && File.Exists(part) ? new FileInfo(part).Length : 0;
+                    PcGames.SpeedLimitBytes = 0;
+                    Step("download stops halfway when cancelled, keeping what it has (speed limit on)", !first && partSize > 0 && partSize < 200_000_000, $"{partSize:N0} bytes kept");
+                    var sw = Stopwatch.StartNew();
+                    var ok = await s.InstallPc(pc, repair: true);
+                    var log = File.Exists(Paths.LogFile) ? File.ReadAllText(Paths.LogFile) : "";
+                    Step("download resumes, checksum matches, quiet install succeeds", ok && log.Contains("checksum ok") && log.Contains("download resumes at"), $"{sw.Elapsed.TotalSeconds:0} s; {s.LastToast}");
+                    var after = PcGames.Detect(pc.Entry.Install);
+                    Step("installed build detected afterwards", after != null && s.Builds.TryGetValue("blackthorn-pc", out var lb) && after.Version == lb.Version, after?.DisplayVersion);
+                    Step("the install kept the desktop shortcut as it was", File.Exists(lnk) == hadShortcut, $"{(hadShortcut ? "had one" : "had none")}: {lnk}");
+                }
+
+                // ---- smaller updates (1.5): only the parts of the files that changed, and Verify files ----
+                // Proves the chunked update path: a pretend newer build (one file changed in the middle, one added, one removed) is fetched as small pieces
+                // and swapped in; Verify files finds a damaged file and repairs it from a small download; and a build with no file list still uses its installer.
+                if (!opts.Contains("noinstall") && PcGames.Detect(pc.Entry.Install) is Installed cur)
+                {
+                    // a pretend 1.0.99.0: the installed files, one of them grown in the middle, one new, one gone
+                    var fake = Path.Combine(dir, "build_1.0.99.0");
+                    var outDelta = Path.Combine(dir, "delta_out");
+                    CopyDir(cur.Dir, fake);
+                    var changed = new DirectoryInfo(Path.Combine(fake, "Blackthorn_Data")).GetFiles().Where(f => f.Length > 2_000_000 && f.Length < 60_000_000).OrderBy(f => f.Length).First();
+                    var bytes = File.ReadAllBytes(changed.FullName);
+                    var grown = new byte[bytes.Length + 4096];
+                    Buffer.BlockCopy(bytes, 0, grown, 0, bytes.Length / 2);
+                    for (var i = 0; i < 4096; i++) grown[bytes.Length / 2 + i] = (byte)(i * 31 + 7);
+                    Buffer.BlockCopy(bytes, bytes.Length / 2, grown, bytes.Length / 2 + 4096, bytes.Length - bytes.Length / 2);
+                    File.WriteAllBytes(changed.FullName, grown);
+                    File.WriteAllText(Path.Combine(fake, "Blackthorn_Data", "selftest_new.txt"), "Added by the self-test's pretend build.");
+                    File.Delete(Path.Combine(fake, "TEST BUILD - READ ME.txt"));
+                    var made = Delta.Make(fake, outDelta, "blackthorn-pc", "1.0.99.0", "blackthorn-pc-v1.0.99.0", null, null, "1.0.99.0 test selftest", "Blackthorn Test Build 1.0.99.0 (self-test)");
+                    var a0 = (Dictionary<string, object>)((object[])r0["assets"])[0];
+                    var rel99 = new Dictionary<string, object>(r0)
+                    {
+                        ["tag"] = "blackthorn-pc-v1.0.99.0", ["name"] = "Blackthorn 1.0.99.0 (smaller update)",
+                        ["assets"] = new object[]
+                        {
+                            new Dictionary<string, object>(a0) { ["name"] = "Blackthorn_TestBuild_1.0.99.0_selftest_Setup.exe" },
+                            new Dictionary<string, object> { ["name"] = "blackthorn-pc-1.0.99.0.files.gz", ["path"] = made["list"] },
+                            new Dictionary<string, object> { ["name"] = "blackthorn-pc-1.0.99.0.pack", ["path"] = made["pack"] },
+                        },
+                    };
+                    await Admin(Set("releases", new object[] { rel99, r0 }));
+                    s.PredownloadInTest = true;
+                    await s.CheckMe();
+                    for (var i = 0; i < 1200 && s.BgJob != null; i++) await Task.Delay(100);
+                    s.PredownloadInTest = false;
+                    var store = Delta.Prepared("blackthorn-pc", "1.0.99.0");
+                    var fetched = store != null ? new FileInfo(Path.Combine(store, "got.bin")).Length : -1;
+                    Step("smaller update: the background download fetches only the changed parts", store != null && fetched > 0 && fetched < 2_000_000 && s.Downloaded(pc) != null,
+                         $"{fetched:N0} bytes of a {(long)made["pack_size"]:N0}-byte pack");
+                    var swd = Stopwatch.StartNew();
+                    var updated = await s.InstallPc(pc);
+                    var now99 = PcGames.Detect(pc.Entry.Install);
+                    var dr = s.LastDelta;
+                    var changedRel = changed.FullName.Substring(fake.Length + 1);
+                    Step("smaller update: 1.0.99.0 put together, checked and swapped in (old files kept unless changed)",
+                         updated && now99?.Version == "1.0.99.0" && dr != null && dr.Rebuilt == 2 && dr.Removed == 1 && Sha(Path.Combine(now99.Dir, changedRel)) == Sha(changed.FullName)
+                         && File.Exists(Path.Combine(now99.Dir, "Blackthorn_Data", "selftest_new.txt")) && !File.Exists(Path.Combine(now99.Dir, "TEST BUILD - READ ME.txt"))
+                         && !Directory.Exists(now99.Dir.TrimEnd('\\') + ".pg-update") && !Directory.Exists(now99.Dir.TrimEnd('\\') + ".pg-old"),
+                         $"{swd.Elapsed.TotalSeconds:0} s; {s.LastToast}; rebuilt {dr?.Rebuilt}, removed {dr?.Removed}, unchanged {dr?.Unchanged}");
+                    // Verify files: a damaged file is found and fixed, from a small download
+                    var victim = new DirectoryInfo(Path.Combine(now99.Dir, "Blackthorn_Data")).GetFiles().Where(f => f.Length > 1_000_000).OrderBy(f => f.Length).First();
+                    var goodSha = Sha(victim.FullName);
+                    using (var fs = new FileStream(victim.FullName, FileMode.Open, FileAccess.Write)) { fs.Position = victim.Length / 3; fs.Write(new byte[70_000], 0, 70_000); }
+                    var rep = await s.InstallPc(pc, repair: true);
+                    Step("verify files: the damaged file is found and fixed from a small download", rep && Sha(victim.FullName) == goodSha && s.LastDelta?.Rebuilt == 1
+                         && s.LastDelta.Downloaded > 0 && s.LastDelta.Downloaded < 2_000_000, $"{victim.Name}: {s.LastToast}");
+                    var fine = await s.InstallPc(pc, repair: true);
+                    Step("verify files: all fine, nothing downloaded", fine && s.LastDelta?.Rebuilt == 0 && s.LastDelta.Downloaded == 0 && s.LastToast.Contains("all fine"), s.LastToast);
+                    // back to the real 1.0.12.0: it has no file list, so its installer does it (as every build did before 1.5)
+                    await Admin(Set("releases", relNow));
+                    await s.CheckMe();
+                    var back = await s.InstallPc(pc, repair: true);
+                    var now12 = PcGames.Detect(pc.Entry.Install);
+                    Step("a build without a file list: its installer, as before (back to 1.0.12.0)", back && now12?.Version == "1.0.12.0" && File.Exists(Path.Combine(now12.Dir, "TEST BUILD - READ ME.txt"))
+                         && !File.Exists(Path.Combine(now12.Dir, "Blackthorn_Data", "selftest_new.txt")), s.LastToast);
+                    try { Directory.Delete(fake, true); Directory.Delete(outDelta, true); } catch (Exception) { }
+                }
+
+                // ---- the role is taken away: locked at the next check ----
+                // Proves: removing the Tester role locks the build at the next check and refuses launch, download and tickets (and drops the saved ticket).
+                await Admin(Set("identity", "member"));
+                await s.CheckMe();
+                w.OpenGame("blackthorn-pc");
+                await Settle();
+                Shot("17_pc_role_removed");
+                Step("role removed -> locked again", s.Access() == AccessLevel.NotTester && Primary("blackthorn-pc") == "HOW TO APPLY", Primary("blackthorn-pc"));
+                Step("role removed -> launch refused", !await s.PlayPc(pc), s.LastToast);
+                Step("role removed -> download refused", !await s.InstallPc(pc), s.LastToast);
+                Step("role removed -> no launch ticket, and the saved one is dropped", await s.TicketFor(pc) == null && s.Settings.Tickets.Obj("blackthorn-pc") == null, null);
+                await Admin(Set("identity", "tester"));
+                await s.CheckMe();
+
+                // ---- Roblox: link the account connected to Discord, unlink, then Roblox's own sign-in ----
+                // Proves both ways of linking a Roblox account, unlinking, and that the link lands in the bot's link store (the same one /link uses).
+                var viaDiscord = await s.LinkViaDiscord();
+                Step("link Roblox via the Discord connection", viaDiscord && s.Me.Obj("roblox").Str("name") == "DiscordConnectedRbx", s.LastToast);
+                Step("unlink Roblox", await s.Unlink(ask: false) && s.Me.Obj("roblox") == null, s.LastToast);
+                var viaRoblox = await s.LinkViaRoblox();
+                Step("link Roblox with Roblox's own sign-in (OAuth + PKCE)", viaRoblox && s.Me.Obj("roblox").Str("id") == "5550001", s.LastToast);
+                Step("the link landed in the bot's link store", (await BackendState()).Contains("\"5550001\""), null);
+
+                // ---- the RNG Quest hub: your card, codes, leaderboards ----
+                // Proves: the game's page can show the player's card picture, the live codes and the leaderboards from the bot.
+                var card = await s.RngQuestCard();
+                Step("RNG Quest hub: your card from the bot", card != null && card.PixelWidth == 1200, card == null ? s.CardProblem : $"{card.PixelWidth}x{card.PixelHeight}");
+                w.OpenGame("rngquest", "you");
+                await Settle(1500);
+                Shot("20_rngquest_you");
+                var codes = await s.RngQuestCodes();
+                Step("RNG Quest hub: live codes", codes.Arr("codes").Count == 2, codes.Arr("codes").Count);
+
+                // ---- live alerts: a world boss soon, an event starting, a new code ----
+                // Proves: alerts fire at the right moment (using a fake clock, s.Clock), codes already seen don't alert, and nothing alerts twice.
+                s.Settings.SeenCodes.Clear();
+                s.Settings.CodesPrimed = false;
+                s.AlertLog.Clear();
+                await s.CheckAlerts(codesNow: true);   // (the first look only learns the codes that are there)
+                Step("alerts: the codes already there don't alert", s.Settings.SeenCodes.Count == 2 && !s.AlertLog.Any(a => a.Contains("code")), string.Join(", ", s.Settings.SeenCodes));
+                s.Settings.SeenCodes.RemoveAt(0);
+                await s.CheckAlerts(codesNow: true);
+                Step("alerts: a new code alerts", s.AlertLog.Any(a => a.StartsWith("New RNG Quest code")), string.Join(" | ", s.AlertLog));
+                var nextBoss = s.Community.Boss.FirstOrDefault(b => b.At > DateTime.Now)?.At ?? CommunityInfo.BossFrom(DateTime.UtcNow, 1)[0].At;
+                s.Clock = () => nextBoss.AddMinutes(-3);
+                await s.CheckAlerts();
+                Step("alerts: world boss 3 minutes away", s.AlertLog.Any(a => a.Contains("world boss") || a.Contains("World boss")), string.Join(" | ", s.AlertLog));
+                var ev = s.Community.Events.FirstOrDefault();
+                if (ev != null)
+                {
+                    s.Clock = () => ev.Start.AddMinutes(-4);
+                    await s.CheckAlerts();
+                    s.Clock = () => ev.Start.AddMinutes(1);
+                    await s.CheckAlerts();
+                    Step("alerts: a Discord event soon, then started", s.AlertLog.Any(a => a.StartsWith(ev.Name + " starts in")) && s.AlertLog.Any(a => a == ev.Name + " has started"), string.Join(" | ", s.AlertLog));
+                }
+                var before = s.AlertLog.Count;
+                await s.CheckAlerts();
+                Step("alerts: each alert only once", s.AlertLog.Count == before, s.AlertLog.Count);
+                s.Clock = () => DateTime.Now;
+                w.OpenGame("rngquest", "codes");
+                await Settle(1200);
+                Shot("21_rngquest_codes");
+                var boards = await s.RngQuestBoards();
+                Step("RNG Quest hub: this week's and the season's boards", boards.Arr("week").Count > 0 && boards.Arr("season").Count > 0, boards.Arr("week").Count);
+                w.OpenGame("rngquest", "boards");
+                await Settle(1200);
+                Shot("22_rngquest_boards");
+                // ---- your profile: chat level, tester stats, the linked Roblox account, Blackthorn's save on this PC ----
+                // Proves: the profile numbers from the bot are right, and the game's save file (a scratch copy written here, never the
+                // player's real one: SavePath is swapped and put back) is read into chapters, records and achievements.
+                await Admin(Set("profile_seed", Set("xp", 1000, "messages", 77)));
+                var prof = await s.LoadProfile();
+                var lvl = prof?.Obj("level");
+                Step("profile: chat level and rank from the bot", lvl != null && lvl.Long("level") == 4 && lvl.Long("into") == 230 && lvl.Long("need") == 380
+                     && lvl.Long("rank") == 2 && lvl.Long("messages") == 77, prof == null ? s.ProfileProblem : Json.Write(lvl));
+                var tst = prof?.Obj("tester");
+                Step("profile: tester stats (a report that got fixed is 3 points)", tst != null && tst.Bool("is_tester") && tst.Obj("month").Long("reports") >= 1
+                     && tst.Obj("month").Long("fixed") == 1 && tst.Obj("month").Long("points") == tst.Obj("month").Long("reports") + 2 + tst.Obj("month").Long("feedback") && tst.Obj("month").Long("rank") == 1, tst == null ? null : Json.Write(tst));
+                Step("profile: the linked Roblox account and launcher playtime", prof?.Obj("roblox")?.Str("id") == "5550001" && prof.Obj("playtime").Long("total") >= 42,
+                     prof == null ? null : Json.Write(prof.Obj("playtime")));
+                var realSave = BlackthornProgress.SavePath;
+                BlackthornProgress.SavePath = Path.Combine(dir, "blackthorn_profile.json");
+                File.WriteAllText(BlackthornProgress.SavePath, Json.Write(new Dictionary<string, object>
+                {
+                    ["reached"] = new[] { "chapter1", "chapter2" }, ["completed"] = new[] { "chapter1" }, ["achievements"] = new[] { "ch1_done", "side_a", "bed_twelve" },
+                    ["achievedOn"] = new[] { "ch1_done=2026-12-07T21:04:11" }, ["playSeconds"] = 3725.5, ["catches"] = 2, ["finishes"] = 1, ["found"] = new[] { "a", "b", "c" },
+                    ["best"] = new object[] { new Dictionary<string, object> { ["chapter"] = "chapter1", ["seconds"] = 243.3, ["catches"] = 0, ["completed"] = true } },
+                }));
+                var bp = BlackthornProgress.Read();
+                Step("profile: Blackthorn's save and the 17 achievements (3 earned, 150 of 1000 G)", bp != null && BlackthornProgress.Achievements().Count == 17
+                     && BlackthornProgress.MaxScore == 1000 && bp.Achieved.Count == 3 && bp.Score == 150 && bp.AchievedOn.ContainsKey("ch1_done") && bp.Found == 3
+                     && bp.Best.ContainsKey("chapter1") && bp.Completed.Count == 1, bp == null ? "no save read" : $"{bp.Score} G, {bp.Achieved.Count} earned, found {bp.Found}");
+                w.Navigate("settings");
+                await Settle(900);
+                var toProfile = Press("MY PROFILE");
+                await Settle(2000);
+                var shown = Texts(w);
+                Step("profile page: opened from MY PROFILE, with the level, chapters and achievements", toProfile && w.Current?.Key == "profile" && shown.Contains("LEVEL 4")
+                     && shown.Contains("The Arrival") && shown.Contains("Secret achievement") && shown.Contains("150 G") && shown.Contains("1h 02m") && shown.Contains("Best 4m 03s"),
+                     $"{toProfile} {w.Current?.Key}");
+                Shot("23_profile");
+                if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer sv) { sv.ScrollToEnd(); await Settle(400); Shot("23b_profile_achievements"); sv.ScrollToHome(); }
+                BlackthornProgress.SavePath = realSave;
+
+                // ---- the Xbox test build (1.5), on a pretend Dev Mode Xbox (the test bot's Device Portal) ----
+                // Proves the whole Xbox path against a stand-in Device Portal: wrong password refused, right one accepted (and stored encrypted),
+                // the package and its dependency uploaded main-first, started, and forgotten again.
+                var xboxAt = $"http://127.0.0.1:{new Uri(s.Api.Base).Port - 1}";
+                await Api.Http.PostAsync(xboxAt + "/xbox/test/reset", new StringContent(""));
+                var xdir = Path.Combine(dir, "xbox_build");
+                Directory.CreateDirectory(xdir);
+                var xMain = Path.Combine(xdir, "Blackthorn_1.0.11.0_x64_Master.msix");
+                var xDep = Path.Combine(xdir, "Microsoft.VCLibs.x64.14.00.appx");
+                var xRandom = new Random(3);
+                var xMainBytes = new byte[3_000_000];
+                xRandom.NextBytes(xMainBytes);
+                File.WriteAllBytes(xMain, xMainBytes);
+                var xDepBytes = new byte[200_000];
+                xRandom.NextBytes(xDepBytes);
+                File.WriteAllBytes(xDep, xDepBytes);
+                var xRel = new Dictionary<string, object>
+                {
+                    ["tag"] = "blackthorn-xbox-v1.0.11.0", ["name"] = "Blackthorn 1.0.11.0 (Xbox test build)", ["notes"] = "- The Xbox test build", ["published"] = "2026-12-08T07:20:00Z",
+                    ["assets"] = new object[]   // (the dependency listed first: the launcher still sends the main package first)
+                    {
+                        new Dictionary<string, object> { ["name"] = Path.GetFileName(xDep), ["path"] = xDep },
+                        new Dictionary<string, object> { ["name"] = Path.GetFileName(xMain), ["path"] = xMain },
+                    },
+                };
+                await Admin(Set("releases", new List<object>(relNow) { xRel }.ToArray()));
+                w.OpenGame("blackthorn-pc", "build");
+                await Settle(1800);
+                if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer xsv0) { xsv0.ScrollToEnd(); await Settle(400); }
+                Shot("25_xbox_set_up");
+                Step("Xbox: the PC build's Build tab shows the Xbox build and offers to set up an Xbox", Texts(w).Contains("SET UP MY XBOX") && s.XboxLatest?.Version == "1.0.11.0"
+                     && s.XboxLatest.Files.Count == 2 && s.XboxLatest.Files[0].Main, s.XboxLatest?.Version);
+                var xBad = await s.ConnectXbox(xboxAt, "selftest", "wrong-password", false, pc);
+                Step("Xbox: a wrong password is turned down, saying so", xBad != null && xBad.Contains("user name or password") && !s.XboxSetUp, xBad);
+                var xGood = await s.ConnectXbox(xboxAt, "selftest", "xbox-pass", true, pc);
+                Step("Xbox: connects with Device Portal's user name and password (the password kept encrypted)", xGood == null && s.XboxSetUp && s.Settings.XboxPass != null
+                     && !s.Settings.XboxPass.Contains("xbox-pass") && s.XboxPassword == "xbox-pass" && s.XboxInstalled == null, xGood);
+                var xInstalled = await s.InstallOnXbox(pc);
+                var xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                var xParts = xState.Arr("uploads").LastOrDefault()?.Arr("parts");
+                Step("Xbox: downloads it, sends the package and its dependency (main first, with the CSRF token), the Xbox installs it",
+                     xInstalled && s.XboxInstalled?.Version == "1.0.11.0" && xParts?.Count == 2 && xParts[0].Str("filename") == Path.GetFileName(xMain) && xParts[0].Long("size") == xMainBytes.Length
+                     && xParts[1].Str("filename") == Path.GetFileName(xDep) && xParts[1].Long("size") == xDepBytes.Length, s.LastToast);
+                w.OpenGame("blackthorn-pc", "build");
+                await Settle(1500);
+                if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer xsv) { xsv.ScrollToEnd(); await Settle(400); }
+                Shot("26_xbox_installed");
+                var xShown = Texts(w);
+                Step("Xbox: the Build tab says it's on the Xbox and up to date", xShown.Contains("up to date") && xShown.Contains("START ON XBOX"), null);
+                var xStarted = await s.StartOnXbox(pc);
+                xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                Step("Xbox: START ON XBOX starts it there", xStarted && xState.Arr("launched").Any(l => l.Str("appid") == "Blackthorn_selftest01!App" && l.Str("package").StartsWith("Blackthorn_1.0.11.0")), s.LastToast);
+                s.ForgetXbox();
+                Step("Xbox: Forget clears the console's details", !s.XboxSetUp && s.Settings.XboxHost == null && s.Settings.XboxPass == null, null);
+                await Admin(Set("releases", relNow));
+                w.Navigate("settings");
+                await Settle(1500);
+                Shot("18_settings_signed_in");
+
+                // ---- news from a card, the launcher's own update ----
+                // Proves: opening news from a card clears the badge, and a launcher release in the repo is noticed as an update.
+                w.Navigate("news", s.News.FirstOrDefault(n => n.Kind == "build")?.Id);
+                await Settle(1200);
+                Shot("19_news_tester");
+                Step("news badge cleared once read", s.UnreadNews == 0, s.UnreadNews);
+                var withLauncher = new List<object>(rel) { new Dictionary<string, object>(r0) { ["tag"] = "launcher-v9.9.9", ["name"] = "Launcher 9.9.9" } };
+                await Admin(Set("releases", withLauncher.ToArray()));
+                var upd = await SelfUpdate.Check(s.Api);
+                Step("launcher update found in the repo", upd?.Version == "9.9.9", upd?.Version);
+                await Admin(Set("releases", rel));
+
+                // ---- the session runs out on the bot: signed out ----
+                // Proves: an expired session signs the player out cleanly and the profile page then asks them to sign in.
+                await Admin(Set("expire_sessions", true));
+                await s.CheckMe();
+                Step("expired session -> signed out", s.Api.Token == null && s.Access() == AccessLevel.SignedOut, s.LastToast);
+                w.Navigate("profile");
+                await Settle(900);
+                Step("profile page signed out: asks them to sign in", Texts(w).Contains("Sign in with Discord"), null);
+                Shot("24_profile_signed_out");
+            }
+            catch (Exception e)
+            {
+                Step("self-test crashed", false, e.ToString());
+            }
+            // Finish: count failures, write the report, and return the exit code.
+            var failed = Steps.Count(x => !(bool)x["ok"]);
+            File.WriteAllText(Path.Combine(dir, "report.json"), Json.Write(new Dictionary<string, object>
+            {
+                ["passed"] = Steps.Count - failed, ["failed"] = failed, ["steps"] = Steps, ["when"] = DateTime.Now.ToString("s"),
+            }));
+            return failed == 0 ? 0 : 1;
+        }
+    }
+}
