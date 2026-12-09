@@ -30,7 +30,7 @@ namespace ParasiteGames.Launcher.UI
         // window) redraws the switches. A change made here redraws anyway through Refresh(true).
         protected override string Signature() => AccessSig + $"|{S.Settings.SpeedLimitKB}|{S.Settings.GamesFolder}|{S.Settings.ReduceMotion}|{S.Settings.CloseToTray}|" +
                                                  $"{S.Settings.StartMinimised}|{S.Settings.Notifications}|{Autostart.IsOn}|{S.RobloxWaiting}|" +
-                                                 $"{S.Settings.BackgroundDownloads}|{S.Settings.SmallerUpdates}|{S.Settings.Nightly}|{S.Settings.DiscordStatus}|{S.Settings.AskFeedback}|{S.NightlyAllowed}|{S.Settings.MusicVolume}|{S.Settings.UiSounds}|{S.Settings.AlertBoss}|{S.Settings.AlertEvents}|{S.Settings.AlertCodes}";
+                                                 $"{S.Settings.BackgroundDownloads}|{S.Settings.SmallerUpdates}|{S.Settings.Nightly}|{S.Settings.DiscordStatus}|{S.Settings.AskFeedback}|{S.NightlyAllowed}|{S.Settings.MusicVolume}|{S.Settings.UiSounds}|{S.Settings.AlertBoss}|{S.Settings.AlertEvents}|{S.Settings.AlertCodes}|{S.Settings.QuietHours}|{S.Settings.QuietFrom}|{S.Settings.QuietTo}|{S.Settings.ShareAchievements}|{S.Settings.ControllerOn}|{S.Settings.BigScreenAuto}|{Shell.Pad?.Connected}|{Shell.BigScreen}";
 
         protected override void Build(bool entering)
         {
@@ -68,6 +68,8 @@ namespace ParasiteGames.Launcher.UI
                        on => { st.ReduceMotion = on; st.Save(); Shell.SetMotion(!on); Refresh(true); }),
                 Switch("Show what I'm doing on Discord", "\"Playing ParasiteGames\" on your profile: browsing, downloading, or the game you're in.", st.DiscordStatus,
                        on => { st.DiscordStatus = on; st.Save(); S.UpdatePresence(); Refresh(true); }),
+                Switch("Show my Blackthorn achievements on Discord", "Synced from the game's save: /achievements in the Discord and your profile on the website show them. Off: they're taken off.", st.ShareAchievements,
+                       async on => { st.ShareAchievements = on; st.Save(); Refresh(true); if (on) await S.SyncAchievements(force: true); else await S.HideAchievements(); }),
                 Switch("Ask for feedback after playing", "After a test session of 10 minutes or more, the build's five-question feedback form (once per build).", st.AskFeedback,
                        on => { st.AskFeedback = on; st.Save(); Refresh(true); })), entering, 0);
 
@@ -111,8 +113,18 @@ namespace ParasiteGames.Launcher.UI
                 Switch("Discord events", $"When an event in our server is {LauncherState.EventLeadMinutes} minutes away, and when it starts.", st.AlertEvents,
                        on => { st.AlertEvents = on; st.Save(); Refresh(true); }),
                 Switch("New RNG Quest codes", "As soon as a new code goes live, with what it gives.", st.AlertCodes,
-                       on => { st.AlertCodes = on; st.Save(); Refresh(true); })), entering, 45);
+                       on => { st.AlertCodes = on; st.Save(); Refresh(true); }),
+                Switch("Quiet hours", "Nothing pops up at night: alerts and notes still go to the notifications (the bell, top right).", st.QuietHours,
+                       on => { st.QuietHours = on; st.Save(); Refresh(true); }),
+                st.QuietHours ? QuietTimes() : null), entering, 45);
             // (A null row, like Nightly builds for most players, is skipped by Section.)
+            col.Children.Add(Section("Controller",
+                Ui.T(Shell.Pad?.Connected == true ? "A controller is connected." : "No controller found. Plug in or pair an Xbox controller (or one that works like it).", 12.5, Shell.Pad?.Connected == true ? "#7BD08F" : Ui.Soft, wrap: true),
+                Switch("Use a controller", "While the launcher is the window in front: the D-pad moves, A picks, B goes back, LB and RB switch tabs, the right stick scrolls.", st.ControllerOn,
+                       on => { st.ControllerOn = on; st.Save(); Refresh(true); }),
+                Switch("Big screen with a controller", "The whole screen with everything bigger, for a TV, as soon as a controller is used. Y switches it on and off any time.", st.BigScreenAuto,
+                       on => { st.BigScreenAuto = on; st.Save(); Refresh(true); }),
+                Ui.Btn("SmallButton", Shell.BigScreen ? "LEAVE BIG SCREEN" : "TRY BIG SCREEN", () => Shell.SetBigScreen(!Shell.BigScreen))), entering, 50);
             col.Children.Add(Section("Downloads", background, smaller, nightly, folder, Ui.Stack(Ui.T("Speed limit", 14.5), Ui.T("So a download doesn't slow the rest of the house down.", 12.5, Ui.Soft), speeds.M(0, 10)), cache), entering, 60);
 
             // Right column: the same account panel as the top bar's menu (Discord and Roblox), in its roomy version.
@@ -163,6 +175,25 @@ namespace ParasiteGames.Launcher.UI
 
         // A switch row: a bold-ish title with a grey explanation under it. <set> gets the new value when it is clicked.
         // (Click, not Checked, so a redraw that sets IsChecked doesn't call it again.)
+        /// <summary>Quiet hours' from and to, a whole hour each (local time; from later than to crosses midnight).</summary>
+        UIElement QuietTimes()
+        {
+            var st = S.Settings;
+            ComboBox Hours(int value, Action<int> set, string name)
+            {
+                var cb = new ComboBox { Width = 92, Margin = new Thickness(8, 0, 8, 0) };
+                for (var h = 0; h < 24; h++) cb.Items.Add(new ComboBoxItem { Content = $"{h:00}:00", Tag = h });
+                cb.SelectedIndex = Math.Max(0, Math.Min(23, value));
+                System.Windows.Automation.AutomationProperties.SetName(cb, name);
+                cb.SelectionChanged += (s, e) => { if (cb.SelectedItem is ComboBoxItem it) { set((int)it.Tag); st.Save(); Refresh(true); } };
+                return cb;
+            }
+            var row = Ui.Row(0, Ui.T("From", 13.5, Ui.Soft), Hours(st.QuietFrom, v => st.QuietFrom = v, "Quiet from"),
+                                Ui.T("to", 13.5, Ui.Soft), Hours(st.QuietTo, v => st.QuietTo = v, "Quiet to"));
+            row.Margin = new Thickness(46, -4, 0, 4);
+            return row;
+        }
+
         static UIElement Switch(string title, string detail, bool on, Action<bool> set)
         {
             var cb = new CheckBox { Style = (Style)Ui.R("Switch"), IsChecked = on, Content = Ui.Stack(Ui.T(title, 14.5), Ui.T(detail, 12.5, Ui.Soft, wrap: true)) };

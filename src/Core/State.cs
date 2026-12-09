@@ -179,6 +179,7 @@ namespace ParasiteGames.Launcher.Core
             await Task.WhenAll(LoadCatalog(), RefreshRoblox(), CheckLauncherUpdate(), RefreshCommunity());
             await CheckMe();
             await RefreshNews();
+            _ = SyncAchievements();   // (only sends when the save's achievements changed, or once a day)
         }
 
         /// <summary>(Re)builds the Game list from catalog entries. Existing Game objects are reused by key so their
@@ -327,8 +328,8 @@ namespace ParasiteGames.Launcher.Core
                     Builds[g.Key] = b;
                     BuildProblems.Remove(g.Key);
                     var inst = PcGames.Detect(g.Entry.Install);
-                    if (had != null && PcGames.CompareVersions(b.Version, had.Version) > 0 && inst != null && Settings.Notifications)
-                        Noted?.Invoke($"{g.Name} {b.Version} is out", "Open ParasiteGames to update. Your saves are kept.");
+                    if (had != null && PcGames.CompareVersions(b.Version, had.Version) > 0 && inst != null)
+                        Notify($"{g.Name} {b.Version} is out", "Open ParasiteGames to update. Your saves are kept.", "game:" + g.Key);
                 }
                 else if (!r.Offline) { Builds.Remove(g.Key); BuildProblems[g.Key] = r.Message; }   // offline keeps the last known build
             }
@@ -341,6 +342,8 @@ namespace ParasiteGames.Launcher.Core
         public async Task CheckLauncherUpdate()
         {
             LauncherUpdate = await SelfUpdate.Check(Api);
+            if (LauncherUpdate != null)
+                AddInbox("launcher", $"Launcher {LauncherUpdate.Version} is out", "Update it from the bar at the top of the window.", "launcher-update", "launcher:" + LauncherUpdate.Version);
             Fire();
         }
 
@@ -350,6 +353,7 @@ namespace ParasiteGames.Launcher.Core
             var r = await Api.Get("/launcher/news?limit=60");
             if (!r.Ok) return;
             News = r.Data.Arr("items").Select(NewsItem.From).Where(x => x != null).ToList();
+            NewsToInbox();
             Fire();
         }
 
@@ -646,7 +650,7 @@ namespace ParasiteGames.Launcher.Core
                     Toast(repair && same ? $"{g.Name}'s files are all fine." : repair ? $"{g.Name}'s files are checked: {delta.Rebuilt + delta.Removed} fixed, {PcGames.Size(delta.Downloaded)} downloaded."
                           : $"{g.Name} {b.Version} is installed: {PcGames.Size(delta.Downloaded)} downloaded instead of {PcGames.Size(b.Size)}.");
                     LastDelta = delta;
-                    if (!repair && Settings.Notifications) Noted?.Invoke($"{g.Name} {b.Version} is ready", "Press Play in ParasiteGames.");
+                    if (!repair) Notify($"{g.Name} {b.Version} is ready", "Press Play in ParasiteGames.", "game:" + g.Key);
                     Sound.Play("done");
                     ok = true;
                     return ok;   // (the finally block below still clears the job)
@@ -669,7 +673,7 @@ namespace ParasiteGames.Launcher.Core
                                       : System.IO.Path.Combine(Settings.GamesFolder, $"{g.Name} {g.Entry.Subtitle}".Trim()));
                 Delta.Forget(g.Key);   // (the installer's files now: the uninstaller knows them all)
                 Toast($"{g.Name} {b.Version} is installed.{(repair ? " (Repaired.)" : "")}");
-                if (Settings.Notifications) Noted?.Invoke($"{g.Name} {b.Version} is ready", "Press Play in ParasiteGames.");
+                Notify($"{g.Name} {b.Version} is ready", "Press Play in ParasiteGames.", "game:" + g.Key);
                 Sound.Play("done");
                 ok = true;
             }

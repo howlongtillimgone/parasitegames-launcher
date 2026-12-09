@@ -21,6 +21,9 @@ This repository is the launcher's full source, published so anyone can see exact
 - **Installing on an Xbox** through the console's Device Portal. See [docs/XBOX.md](docs/XBOX.md).
 - **Your profile**, **live alerts** (world boss, Discord events, new codes), the **RNG Quest hub**, Discord Rich
   Presence, a crash catcher, background downloads, a self-updater and a self-test that drives the real window.
+- **Notifications** in one inbox (with quiet hours), **bug reports with pictures** (each made into a fresh JPEG, with
+  nothing hidden in it), Blackthorn **achievements synced to Discord**, **controller mode** (XInput, with a big screen
+  mode for a TV) and **taskbar tasks and desktop shortcuts**.
 
 Written in C# with WPF on .NET Framework 4.7.2 (built into Windows 10 and 11), with no NuGet packages.
 

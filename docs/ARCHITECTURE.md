@@ -28,6 +28,10 @@ show and every action they can take.
 | `State.Extras.cs` | background downloads, playtime, the RNG Quest hub, Discord status |
 | `Alerts.cs` | live alerts: world boss, Discord events, new codes |
 | `Tickets.cs` | launch passes for test builds, and the hand-over from a game's shortcut |
+| `Inbox.cs` | the notification inbox (the bell): every alert, build, download and news post, quiet hours |
+| `Bugs.cs` | bug reports: the pictures (from a file, the clipboard or the screen, made into fresh JPEGs) and sending |
+| `Achievements.cs` | Blackthorn's achievements to Discord: syncing from the save, rarity, turning it off |
+| `Shortcuts.cs` | the taskbar's jump list (`--open` tasks) and desktop shortcuts with the game's icon |
 | `Profile.cs` | the profile page's data, and Blackthorn's save on this PC |
 | `Xbox.cs` | the Xbox's Device Portal client, and installing on an Xbox |
 | `Delta.cs` | smaller updates: cutting files into chunks, the file list format, applying an update |
@@ -49,6 +53,11 @@ Every page derives from `Page` (`UI/Page.cs`). A page has a `Signature()`: a sho
 When the state changes, the window asks the current page to `Refresh()`, and the page only redraws if its signature
 changed. That keeps redraws cheap and simple: a page's `Build()` always draws everything from the state, and never
 patches what's on screen. A few things that change often (download progress, the Xbox card) update just their own part.
+
+`Controller.cs` is controller mode: XInput polling while the launcher is the window in front, a ring that moves
+between anything clickable (the nearest thing in the pressed direction), A to press, B to go back, LB/RB for tabs,
+and big screen (the whole screen, everything bigger). `InboxPage.cs` is the bell's page; the bug report form is in
+`Dialogs.cs`.
 
 `Ui.cs` holds the shared pieces: text styles, buttons, cards, chips, game cards, animations. `Backdrop.cs` draws the
 moving background (the slow zoom, smoke, veins, flicker and grain), themed per game.
@@ -74,6 +83,8 @@ over https. The launcher signs in through it and gets a session token, which it 
 On the player's PC, in `%LOCALAPPDATA%\ParasiteGames\Launcher`:
 
 - `settings.json`: settings, and the session token encrypted for the Windows user (DPAPI)
+- `inbox.json`: the last 100 notifications, and which news posts were seen
+- `icons\`: the games' icons for desktop shortcuts
 - `cache\`: the game list and pictures
 - `downloads\`: installers being downloaded, and chunks for smaller updates
 - `launcher.log`: what happened, with tokens and signed links blanked out

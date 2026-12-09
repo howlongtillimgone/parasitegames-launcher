@@ -134,6 +134,155 @@ namespace ParasiteGames.Launcher.UI
             Sound.Play("wrong");
         }
 
+        /// <summary>The bug report form (1.6): which game, what's wrong, how to make it happen again, pictures, and for a PC
+        /// game the end of its log. It's filed like the Discord /report form and tracked: the player hears in the report's
+        /// thread when it's fixed. Pictures come from a file (or dropped on the form), the clipboard, or the screen.</summary>
+        /// <param name="g">The game to start on (null: the first one the player has).</param>
+        public static void BugReport(MainWindow w, Game g = null)
+        {
+            var s = w.State;
+            if (s.Api.Token == null) { s.Toast("Sign in with Discord to send a bug report: you'll hear when it's fixed."); w.OpenAccountMenu(); return; }
+            var d = new BugDraft { Game = g ?? s.Games.FirstOrDefault(x => x.Entry.IsPc && PcGames.Detect(x.Entry.Install) != null) ?? s.Games.First(), WithLog = true };
+            var title = Line("What's wrong, in a few words", "");
+            title.MaxLength = 90;
+            var what = Field("What happened?", 1800, 96);
+            var steps = Field("How to make it happen again", 1000, 64);
+            var where = Line("Where in the game", "");
+            var send = Ui.Btn("PlayButton", "SEND THE REPORT", null);
+            send.Height = 44; send.FontSize = 15; send.Padding = new Thickness(22, 0, 22, 0);
+            var cancel = Ui.Btn("SmallButton", "CANCEL", () => w.CloseCard());
+            cancel.Height = 44;
+            var goes = Ui.T("", 13.5, Ui.Soft, wrap: true);
+            var games = new WrapPanel { Margin = new Thickness(0, 6, 0, 12) };
+            var logRow = new CheckBox { Style = (Style)Ui.R("Switch"), IsChecked = true,
+                Content = Ui.Stack(Ui.T("Send the game's log too", 14), Ui.T("The end of the last session's log. Your user and PC names are taken out first.", 12, Ui.Soft, wrap: true)) };
+            System.Windows.Automation.AutomationProperties.SetName(logRow, "Send the game's log too");
+            logRow.Checked += (o, e) => d.WithLog = true;
+            logRow.Unchecked += (o, e) => d.WithLog = false;
+            var pics = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var picHint = Ui.T("", 12, Ui.Dim, wrap: true);
+
+            void Ready() => send.IsEnabled = title.Text.Trim().Length >= 4 && what.Text.Trim().Length >= 10;
+            title.TextChanged += (o, e) => Ready();
+            what.TextChanged += (o, e) => Ready();
+            Ready();
+
+            void PickGame(Game x)
+            {
+                d.Game = x;
+                foreach (var b in games.Children.OfType<Button>()) b.Tag = b.Uid == x.Key ? "on" : null;
+                goes.Text = $"It goes to {s.BugChannelFor(x)} in the ParasiteGames Discord with your name on it, and you'll hear in its thread when it's fixed.";
+                logRow.Visibility = x.Entry.IsPc && PlaySession.LastLog() != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            foreach (var x in s.Games)
+            {
+                var label = s.FamilyOf(x)?.Many == true ? $"{x.Name} · {x.Entry.Edition}" : x.Name;
+                var b = Ui.Pill(label, false, () => PickGame(x));
+                b.Uid = x.Key;
+                b.Margin = new Thickness(0, 0, 8, 8);
+                games.Children.Add(b);
+            }
+
+            void ShowPictures()
+            {
+                pics.Children.Clear();
+                foreach (var p in d.Pictures.ToList())
+                {
+                    var img = new Image { Source = p.Thumb, Stretch = System.Windows.Media.Stretch.UniformToFill, Width = 128, Height = 72 };
+                    var cell = new Grid { Width = 128, Height = 72, Margin = new Thickness(0, 0, 8, 8), ClipToBounds = true };
+                    cell.Children.Add(new Border { CornerRadius = new CornerRadius(4), Child = img, BorderBrush = Ui.B("#3A2A2A"), BorderThickness = new Thickness(1) });
+                    var x = Ui.Btn("LinkButton", Ui.Glyph("\uE711", 10, "#FFFFFF"), () => { d.Pictures.Remove(p); ShowPictures(); }, "Take this picture off");
+                    x.Width = 24; x.Height = 24;
+                    x.Background = Ui.B("#C8000000");
+                    x.HorizontalAlignment = HorizontalAlignment.Right; x.VerticalAlignment = VerticalAlignment.Top;
+                    System.Windows.Automation.AutomationProperties.SetName(x, "Remove picture");
+                    cell.Children.Add(x);
+                    pics.Children.Add(cell);
+                }
+                picHint.Text = d.Pictures.Count >= BugPictures.Max ? $"That's {BugPictures.Max}, the most a report takes."
+                             : d.Pictures.Count == 0 ? "A picture says a lot: add one, paste one (Ctrl+V), drop one here, or take one of your screen."
+                             : $"{d.Pictures.Count} of {BugPictures.Max}. Add more, paste (Ctrl+V) or drop them here.";
+            }
+            bool Add(BugPicture p, string what1)
+            {
+                if (p == null) { s.Toast($"Couldn't read {what1} as a picture."); return false; }
+                if (d.Pictures.Count >= BugPictures.Max) { s.Toast($"A report takes {BugPictures.Max} pictures at most."); return false; }
+                d.Pictures.Add(p);
+                ShowPictures();
+                return true;
+            }
+            var addFile = Ui.Btn("SmallButton", Ui.IconText("\uE8B9", "ADD PICTURES", 12), () =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Pictures for the bug report", Multiselect = true,
+                                                               Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|All files|*.*" };
+                if (dlg.ShowDialog(w) == true) foreach (var f in dlg.FileNames) if (!Add(BugPictures.FromFile(f), System.IO.Path.GetFileName(f))) break;
+            }, "Add pictures from your PC");
+            var paste = Ui.Btn("SmallButton", Ui.IconText("\uE77F", "PASTE", 12), () => Add(BugPictures.FromClipboard(), "the clipboard"), "Paste a picture");
+            var grab = Ui.Btn("SmallButton", Ui.IconText("\uE722", "PICTURE OF THE SCREEN", 12), null, "Hide the launcher for 3 seconds and take a picture of the screen");
+            grab.Click += async (o, e) =>
+            {   // hide, give them 3 seconds to bring the game up, take the picture, come back
+                if (d.Pictures.Count >= BugPictures.Max) { s.Toast($"A report takes {BugPictures.Max} pictures at most."); return; }
+                w.Hide();
+                await Task.Delay(3000);
+                var p = BugPictures.FromScreen();
+                w.ShowFromTray();
+                Add(p, "the screen");
+            };
+
+            send.Click += async (o, e) =>
+            {
+                send.IsEnabled = false;
+                send.Content = d.Pictures.Count > 0 ? "SENDING THE PICTURES…" : "SENDING…";
+                d.Title = title.Text.Trim(); d.What = what.Text.Trim(); d.Steps = steps.Text.Trim(); d.Where = where.Text.Trim();
+                var inst = d.Game.Entry.IsPc ? PcGames.Detect(d.Game.Entry.Install) : null;
+                d.Version = inst?.Version ?? "";
+                d.Platform = d.Game.Entry.IsRoblox ? "Roblox" : "PC";
+                d.WithLog = d.WithLog && logRow.Visibility == Visibility.Visible;
+                if (await s.SendBug(d)) w.CloseCard();
+                else { send.Content = "SEND THE REPORT"; Ready(); }
+            };
+
+            var body = Frame(Ui.Red,
+                Ui.Heading("Report a bug", 30),
+                goes.M(0, 6, 0, 14),
+                Ui.Label("Which game").M(0, 0, 0, 0),
+                games,
+                Ui.Label("What's wrong, in a few words").M(0, 0, 0, 6), title,
+                Ui.Label("What happened?").M(0, 14, 0, 6), what,
+                Ui.Label("How to make it happen again (optional)").M(0, 14, 0, 6), steps,
+                Ui.Label("Where in the game (optional)").M(0, 14, 0, 6), where,
+                Ui.Label("Pictures").M(0, 18, 0, 8),
+                Ui.Row(8, addFile, paste, grab),
+                pics.M(0, 10, 0, 0),
+                picHint,
+                logRow.M(0, 14, 0, 0),
+                Ui.Row(10, send, cancel).M(0, 20));
+            body.Width = 700;
+            // Taller than most windows: the form scrolls inside the card.
+            var inner = (UIElement)body.Child;
+            body.Child = new ScrollViewer { Content = inner, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(420, w.ActualHeight - 90), Padding = new Thickness(0, 0, 8, 0) };
+            body.AllowDrop = true;
+            body.DragOver += (o, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+            body.Drop += (o, e) =>
+            {
+                if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+                    foreach (var f in files) if (!Add(BugPictures.FromFile(f), System.IO.Path.GetFileName(f))) break;
+            };
+            body.PreviewKeyDown += (o, e) =>
+            {   // Ctrl+V with a picture (and no text) on the clipboard adds the picture, wherever the cursor is
+                if (e.Key == System.Windows.Input.Key.V && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control
+                    && !Clipboard.ContainsText() && (Clipboard.ContainsImage() || Clipboard.ContainsData("PNG") || Clipboard.ContainsFileDropList()))
+                {
+                    Add(BugPictures.FromClipboard(), "the clipboard");
+                    e.Handled = true;
+                }
+            };
+            PickGame(d.Game);
+            ShowPictures();
+            w.ShowCard(body);
+            title.Focus();
+        }
+
         /// <summary>The same five questions as the Give feedback form under each build in Discord.</summary>
         /// <param name="g">The game the build belongs to (its colour and name are used).</param>
         /// <param name="version">The build the player is giving feedback on.</param>

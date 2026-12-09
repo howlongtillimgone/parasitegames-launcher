@@ -96,6 +96,15 @@ namespace ParasiteGames.Launcher.Core
         public List<string> SeenCodes = new List<string>();
         /// <summary>The launcher has looked at RNG Quest's codes once (from then on, every new code alerts).</summary>
         public bool CodesPrimed;
+        /// <summary>Quiet hours: no pop-ups (tray notes, alerts) from QuietFrom to QuietTo o'clock; the inbox still gets everything.</summary>
+        public bool QuietHours;
+        public int QuietFrom = 22, QuietTo = 8;
+        /// <summary>Blackthorn achievements go to the bot (/achievements, the website). AchievementsSig/At: the last sync.</summary>
+        public bool ShareAchievements = true;
+        /// <summary>Controller mode: a gamepad drives the launcher; BigScreenAuto goes big screen as soon as it's used.</summary>
+        public bool ControllerOn = true, BigScreenAuto;
+        public string AchievementsSig;
+        public long AchievementsAt;
         /// <summary>Sessions to send when the bot can be reached again</summary>
         public List<object> PendingPlaytime = new List<object>();
         /// <summary>The session token as stored: DPAPI-encrypted, then base64. Never holds plain text.</summary>
@@ -159,7 +168,9 @@ namespace ParasiteGames.Launcher.Core
                 s.AlertEvents = d.Bool("alert_events", true);
                 s.AlertCodes = d.Bool("alert_codes", true);
                 if (d.Get("seen_codes") is System.Collections.IEnumerable sc && !(d.Get("seen_codes") is string)) foreach (var x in sc) if (x is string code) s.SeenCodes.Add(code);
-                s.CodesPrimed = d.Bool("codes_primed", s.SeenCodes.Count > 0);   // (older settings: primed if it had seen codes)
+                s.CodesPrimed = d.Bool("codes_primed", s.SeenCodes.Count > 0);
+                s.QuietHours = d.Bool("quiet_hours"); s.QuietFrom = (int)d.Long("quiet_from", 22); s.QuietTo = (int)d.Long("quiet_to", 8);
+                s.ShareAchievements = d.Bool("share_achievements", true); s.ControllerOn = d.Bool("controller", true); s.BigScreenAuto = d.Bool("big_screen_auto"); s.AchievementsSig = d.Str("achievements_sig"); s.AchievementsAt = d.Long("achievements_at");   // (older settings: primed if it had seen codes)
                 if (d.Get("pending_playtime") is System.Collections.IEnumerable pp) foreach (var x in pp) s.PendingPlaytime.Add(x);
                 s.Api = d.Str("api");   // (an override someone set by hand; normally empty)
             }
@@ -189,7 +200,8 @@ namespace ParasiteGames.Launcher.Core
                     ["last_news"] = LastNewsSeen, ["background_downloads"] = BackgroundDownloads, ["smaller_updates"] = SmallerUpdates, ["xbox_host"] = XboxHost, ["xbox_user"] = XboxUser, ["xbox_cert"] = XboxCert, ["xbox_pass"] = XboxPass, ["nightly"] = Nightly,
                     ["discord_status"] = DiscordStatus, ["ask_feedback"] = AskFeedback, ["pending_playtime"] = PendingPlaytime,
                     ["music_volume"] = MusicVolume, ["ui_sounds"] = UiSounds, ["muted"] = Muted, ["editions"] = Editions, ["tickets"] = Tickets,
-                    ["alert_boss"] = AlertBoss, ["alert_events"] = AlertEvents, ["alert_codes"] = AlertCodes, ["seen_codes"] = SeenCodes, ["codes_primed"] = CodesPrimed,
+                    ["alert_boss"] = AlertBoss, ["alert_events"] = AlertEvents, ["alert_codes"] = AlertCodes, ["seen_codes"] = SeenCodes, ["codes_primed"] = CodesPrimed, ["quiet_hours"] = QuietHours, ["quiet_from"] = QuietFrom, ["quiet_to"] = QuietTo,
+                    ["share_achievements"] = ShareAchievements, ["controller"] = ControllerOn, ["big_screen_auto"] = BigScreenAuto, ["achievements_sig"] = AchievementsSig, ["achievements_at"] = AchievementsAt,
                 };
                 var tmp = Paths.SettingsFile + ".tmp";
                 File.WriteAllText(tmp, Json.Write(d));

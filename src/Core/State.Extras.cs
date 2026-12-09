@@ -72,6 +72,7 @@ namespace ParasiteGames.Launcher.Core
                 var crash = s.Check(code);
                 if (crash != null) CrashCaught?.Invoke(g, crash);
                 else if (Settings.AskFeedback && s.Minutes >= FeedbackAfterMinutes) _ = OfferFeedback(g, s.Version);
+                _ = SyncAchievements();   // (anything earned this session goes to Discord)
             }
             Fire();
             UpdatePresence();
@@ -220,7 +221,7 @@ namespace ParasiteGames.Launcher.Core
                 {
                     Log.Write($"background download done: {g.Key} {b.Version} (smaller update, {delta.Downloaded:N0} bytes)");
                     Toast($"{g.Name} {b.Version} is downloaded ({PcGames.Size(delta.Downloaded)}): Update puts it in place in seconds.");
-                    if (Settings.Notifications) Noted?.Invoke($"{g.Name} {b.Version} is ready", "It's downloaded: press Update in ParasiteGames.");
+                    Notify($"{g.Name} {b.Version} is ready", "It's downloaded: press Update in ParasiteGames.", "game:" + g.Key);
                     return;
                 }
                 await PcGames.Download(b, async () =>
@@ -230,7 +231,7 @@ namespace ParasiteGames.Launcher.Core
                 }, new Progress<Progress>(p => { BgProgress = p; ProgressChanged?.Invoke(); }), token);
                 Log.Write($"background download done: {g.Key} {b.Version}");
                 Toast($"{g.Name} {b.Version} is downloaded: Update installs it in seconds.");
-                if (Settings.Notifications) Noted?.Invoke($"{g.Name} {b.Version} is ready", "It's downloaded: press Update in ParasiteGames.");
+                Notify($"{g.Name} {b.Version} is ready", "It's downloaded: press Update in ParasiteGames.", "game:" + g.Key);
             }
             catch (OperationCanceledException) { Log.Write("background download paused"); }
             catch (Exception e) { Log.Error("background download", e); }

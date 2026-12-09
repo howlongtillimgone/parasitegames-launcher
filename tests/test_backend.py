@@ -57,10 +57,20 @@ class Role:
         self.name = name
 
 
+DMS = []   # DMs the bot sent (notify.py, reminders.py, ops.py's outage alerts): {"to", "title", "text"}
+
+
 class Member:
     def __init__(self, uid, name, roles, staff=False):
         self.id, self.display_name, self.roles, self.staff = int(uid), name, [Role(r) for r in roles], staff
         self.display_avatar = type("A", (), {"url": "https://cdn.discordapp.com/embed/avatars/0.png"})()
+        self.mention, self.bot = f"<@{self.id}>", False
+
+    def __str__(self):
+        return self.display_name
+
+    async def send(self, content=None, embed=None, view=None, **kw):
+        DMS.append({"to": str(self.id), "title": embed.title if embed else None, "text": (embed.description if embed else content) or ""})
 
 
 class Channel:
@@ -86,9 +96,13 @@ class Msg:
         self.embeds = [NS(title=title, description=text, fields=[], image=NS(url=image), thumbnail=NS(url=None), author=None)] if title or text else []
 
 
+_POST_IDS = __import__("itertools").count(int(time.time() * 1000))
+
+
 class Chan:
     def __init__(self, cid, name, msgs=()):
         self.id, self.name, self.msgs = cid, name, list(msgs)
+        self.mention = f"<#{cid}>"
         self.sent = []
 
     async def history(self, limit=50):
@@ -97,9 +111,21 @@ class Chan:
 
     async def send(self, content=None, embed=None, files=None, **kw):
         """A post (the crash catcher's report): kept to look at, with a thread like Discord's."""
-        mid = 9000 + len(self.sent)
+        mid = next(_POST_IDS)
+        embeds = kw.get("embeds") or []
+        embed = embed or (embeds[0] if embeds else None)   # (unique across channels and runs: the bug tracker keys reports by message id)
+        sizes = []
+        for f in files or []:   # (how big each upload is: the bug reporter's pictures are checked to be fresh JPEGs)
+            try:
+                f.fp.seek(0, 2); sizes.append(f.fp.tell()); f.fp.seek(0)
+            except Exception:
+                sizes.append(None)
         self.sent.append({"title": embed.title if embed else None, "fields": [f.name for f in embed.fields] if embed else [],
-                          "files": [f.filename for f in files or []]})
+                          "files": [f.filename for f in files or []], "sizes": sizes,
+                          "image": embed.image.url if embed and embed.image else None, "content": content,
+                          "titles": [e.title for e in embeds] or ([embed.title] if embed else []),
+                          "text": (embed.description or "") if embed else "",
+                          "buttons": [getattr(c, "custom_id", None) for c in (kw["view"].children if kw.get("view") else [])]})
 
         class Posted:
             id, channel, jump_url = mid, self, f"https://discord.com/channels/{GUILD_ID}/{self.id}/{mid}"
@@ -131,7 +157,51 @@ CHANNELS = {
             "in the game and 🏅 Weekly Champion until Monday.")]),
 }
 CHANNELS["🔒・tester-bugs"] = Chan(15, "🔒・tester-bugs")
-CHANNELS["📮・site-contact"] = Chan(16, "📮・site-contact")   # (the website's contact form: site_api.py)
+CHANNELS["📮・site-contact"] = Chan(16, "📮・site-contact")
+CHANNELS["🐛・bug-reports"] = Chan(17, "🐛・bug-reports")
+CHANNELS["📦・releases"] = Chan(20, "📦・releases")             # (release drafts, outage alerts, the weekly report)
+CHANNELS["🔒・tester-builds"] = Chan(21, "🔒・tester-builds")   # (a posted draft lands here)
+CHANNELS["🧾・update-logs"] = Chan(22, "🧾・update-logs")
+
+
+# ---- the website's 1.6 parts: a suggestions channel with cards, and a show-off channel with a shared picture --------
+class SuggestChan(Chan):
+    async def fetch_message(self, mid):
+        m = next((x for x in self.msgs if x.id == int(mid)), None)
+        if m is None:
+            raise LookupError("no such message")
+        return m
+
+
+class Reaction:
+    def __init__(self, emoji, users):
+        self.emoji, self._users = emoji, users
+
+    async def users(self, limit=100):
+        for u in self._users[:limit]:
+            yield u
+
+
+class ShowMsg:
+    """A member's post with a picture; shared=True: they reacted 🌐 to it themselves."""
+    def __init__(self, mid, hours_ago, author_id, name, text, shared, other_reacted=False):
+        self.id, self.content, self.created_at = mid, text, _at(-hours_ago)
+        self.author = NS(id=author_id, display_name=name, bot=False)
+        self.webhook_id, self.embeds = None, []
+        self.attachments = [NS(content_type="image/png", size=20000, url=f"http://127.0.0.1:{args.port}/launcher/test/pic.png")]
+        who = [self.author] if shared else []
+        if other_reacted:
+            who = [NS(id=999, display_name="someone else", bot=False)]
+        self.reactions = [Reaction("🌐", who)] if who else []
+
+
+CHANNELS["💡・suggestions"] = SuggestChan(18, "💡・suggestions", [
+    Msg(7001, 30, None, "A pet that follows you into dungeons"), Msg(7002, 40, None, "Controller support in the launcher"),
+    Msg(7003, 50, None, "A Halloween event")])
+CHANNELS["✨・drops-and-flex"] = Chan(19, "✨・drops-and-flex", [
+    ShowMsg(8001, 2, 424242424242424242, "Test Tester", "My first Divine roll!! <:gem:123>", shared=True),
+    ShowMsg(8002, 3, 5150, "Someone", "not shared", shared=False),
+    ShowMsg(8003, 4, 5151, "Another", "someone else reacted", shared=False, other_reacted=True)])   # (launcher 1.6's bug reports from players who aren't testers)   # (the website's contact form: site_api.py)
 EVENTS = [NS(name="Dev Q&A: Blackthorn", description="Ask the team anything about Blackthorn's PC test.", start_time=_at(26), end_time=_at(27),
              status=NS(name="scheduled"), location=None, channel=NS(name="🎙️ Dev Q&A"), url=f"https://discord.com/events/{GUILD_ID}/1",
              cover_image=None, user_count=23),
@@ -146,12 +216,18 @@ class Guild:
     icon = None
     member_count = 1234
 
+    owner_id = 1111
+
     def __init__(self):
-        self.members = {}
+        self.by_id = {777000777: Member(777000777, "Other Tester", ["Blackthorn Tester"])}   # (a tester who never uses the launcher)
         self.scheduled_events = EVENTS
 
+    @property
+    def members(self):
+        return list(self.by_id.values())
+
     def get_member(self, uid):
-        return self.members.get(int(uid))
+        return self.by_id.get(int(uid))
 
     async def fetch_member(self, uid):
         raise LookupError("not a member")
@@ -161,6 +237,13 @@ class Bot:
     def __init__(self):
         self.guilds = [Guild()]
         self.ready = True
+        self.user = NS(id=999999)
+
+    def get_user(self, uid):
+        return self.guilds[0].get_member(uid) or Member(uid, f"user {uid}", [])
+
+    async def fetch_user(self, uid):
+        return self.get_user(uid)
 
     def is_ready(self):   # /launcher/test/set {"ready": false} pretends the bot has just restarted
         return self.ready
@@ -180,7 +263,13 @@ class Ctx:
     CFG = {"launcher": {"public_url": PUBLIC, "port": args.port, "folder": str(WORK), "check_minutes": 1,
                         "offline_hours": 12, "apply_channel": "📝・apply", "invite": "https://discord.gg/7FPT94V4gB"},
            "blackthorn_area": {"role": "Blackthorn Tester"}, "staff_roles": ["Admin"], "link": {"reward": False},
-           "games": [{"key": "blackthorn", "name": "Blackthorn", "tester_reports": "🔒・tester-bugs"}], "feedback": {"game": "blackthorn"}}
+           "games": [{"key": "blackthorn", "name": "Blackthorn", "tester_reports": "🔒・tester-bugs", "builds": "🔒・tester-builds",
+                      "ping": ["Blackthorn Tester"], "colour": "#ba1c18"},
+                     {"key": "rngquest", "name": "RNG Quest", "builds": "🧾・update-logs"}], "feedback": {"game": "blackthorn"},
+           "ops": {"channel": "📦・releases", "launcher_channel": "📢・announcements"}, "notify": {"dm_gap_seconds": 0},
+           "health": {"cooldown_hours": 6},
+           "channels": {"reports": "🐛・bug-reports"}, "features": {"suggestions": "💡・suggestions"},
+           "site": {"url": PUBLIC}}
     cfg = staticmethod(lambda: Ctx.CFG)
     is_staff = staticmethod(lambda m: getattr(m, "staff", False))
     text_channel = staticmethod(lambda g, name: CHANNELS.get(name))
@@ -204,11 +293,11 @@ STATE = {"identity": "tester", "conn": True, "discord": "ok", "roblox_user": {"s
 
 def apply_identity():
     g = BOT_OBJ.guilds[0]
-    g.members.pop(int(USER_ID), None)
+    g.by_id.pop(int(USER_ID), None)
     ident = STATE["identity"]
     if ident in ("tester", "member", "staff"):
         roles = ["Blackthorn Tester"] if ident == "tester" else ["Admin"] if ident == "staff" else ["RNG Quest"]
-        g.members[int(USER_ID)] = Member(USER_ID, "Test Tester", roles, staff=ident == "staff")
+        g.by_id[int(USER_ID)] = Member(USER_ID, "Test Tester", roles, staff=ident == "staff")
     api.MEMBER_CACHE.clear()
 
 
@@ -352,6 +441,19 @@ async def test_set(request):
     if body.get("expire_sessions"):
         for s in api.S().data["sessions"].values():
             s["exp"] = 0
+    if body.get("site_seed"):   # the website's 1.6 parts: two roadmap cards to vote on, one done
+        from features import store
+        s = store("suggestions.json", {})
+        s.data.clear()
+        s.data.update({"7001": {"up": [1, 2], "down": [], "status": "planned"}, "7002": {"up": [], "down": [3], "status": "approved"},
+                       "7003": {"up": [4], "down": [], "status": "done"}})
+        s.touch()
+        import site_profiles
+        site_profiles.P().data["users"].clear()
+        site_profiles.P().touch()
+        import launcher_achievements
+        launcher_achievements.S().data["users"].clear()
+        launcher_achievements.S().touch()
     if "profile_seed" in body:   # launcher 1.5's profile page: chat XP, plus one fixed bug report this month
         import tracker
         seed = body["profile_seed"]
@@ -366,11 +468,23 @@ async def test_set(request):
     return web.json_response({"ok": True, "state": STATE})
 
 
+async def test_picture(request):
+    """A small PNG (with a made-up text chunk, which the showcase's fresh copy must drop) for the showcase's download."""
+    import io
+    from PIL import Image, PngImagePlugin
+    im = Image.new("RGB", (900, 600), (120, 30, 30))
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Location", "secret place")
+    out = io.BytesIO()
+    im.save(out, "PNG", pnginfo=info)
+    return web.Response(body=out.getvalue(), content_type="image/png")
+
+
 async def test_state(request):
     return web.json_response({"state": STATE, "links": linking.links().data["by_discord"],
                               "sessions": len(api.S().data["sessions"]), "events": EVENTS[-40:],
-                              "bug_posts": CHANNELS["🔒・tester-bugs"].sent, "contact_posts": CHANNELS["📮・site-contact"].sent, "playtime": extras.playtime().data["users"],
-                              "feedback": feedback.S().data["answers"]})
+                              "bug_posts": CHANNELS["🔒・tester-bugs"].sent, "public_bug_posts": CHANNELS["🐛・bug-reports"].sent, "contact_posts": CHANNELS["📮・site-contact"].sent, "playtime": extras.playtime().data["users"],
+                              "feedback": feedback.S().data["answers"], "dms": DMS[-20:]})
 
 
 # ---- launcher 1.5's Xbox install: a pretend Xbox Device Portal (Developer Mode), on the port below this one, over
@@ -507,6 +621,106 @@ async def start_fake_xbox(port):
     print(f"pretend Xbox Device Portal on http://127.0.0.1:{port}", flush=True)
 
 
+# ---- the 2026-12-09 overhaul: sessions, new-release DMs, release drafts, stats, outage alerts, reminders -----------------
+import launcher_sessions  # noqa: E402
+import launcher_stats  # noqa: E402
+import notify  # noqa: E402
+import ops  # noqa: E402
+import release_drafts  # noqa: E402
+import reminders  # noqa: E402
+import site_status  # noqa: E402
+for _m in (launcher_sessions, launcher_stats, notify, ops, release_drafts, reminders):
+    _m.ctx, _m.bot_ref = Ctx(), BOT_OBJ
+ops.incident_changes()   # (the alerts' first look, as at the bot's start: what's there already isn't news)
+ANNOUNCED = []
+
+
+async def _fake_announce(guild, game_key, version, notes, link=None, ping=True, by=None):
+    """bot.do_announce: the post in the game's builds channel, then what bot.on_message does with it (the DMs)."""
+    g = next(x for x in Ctx.CFG["games"] if x["key"] == game_key)
+    ch = CHANNELS[g["builds"]]
+    e = NS(title=f"{g['name']} {version}", description=notes, colour=None)
+    posted = await ch.send("@Blackthorn Tester" if ping else None, embed=NS(title=e.title, fields=[], image=None, description=notes))
+    ANNOUNCED.append({"game": game_key, "version": version, "ping": ping, "by": by, "link": link})
+    await notify.on_post(NS(id=posted.id, guild=BOT_OBJ.guilds[0], embeds=[e], webhook_id=None, author=BOT_OBJ.user,
+                            channel=ch, jump_url=posted.jump_url))
+    return posted.jump_url
+
+release_drafts.announce = lambda: _fake_announce
+
+
+async def test_ops(request):
+    """One step of the overhaul's own checks (tests/smoke_ops.py)."""
+    body = await request.json()
+    a = body.get("action")
+    g = BOT_OBJ.guilds[0]
+    if a == "leave":
+        return web.json_response({"ended": launcher_sessions.on_leave(g.get_member(USER_ID) or Member(USER_ID, "Test Tester", []))})
+    if a == "drafts_reset":
+        release_drafts.D().data.update({"seen": [], "seeded": False, "drafts": {}})
+        CHANNELS["📦・releases"].sent.clear()
+        return web.json_response({"ok": True})
+    if a == "drafts_scan":
+        made = await release_drafts.scan()
+        return web.json_response({"made": made, "cards": CHANNELS["📦・releases"].sent})
+    if a == "drafts_publish":
+        d = release_drafts.D().data["drafts"][str(body["id"])]
+        url = await release_drafts.publish(d, bool(body.get("ping")), "Test Staff")
+        if d["kind"] == "launcher":   # (bot.on_message sees the bot's own post: the DMs)
+            ch = CHANNELS["📢・announcements"]
+            await notify.on_post(NS(id=int(url.rsplit("/", 1)[-1]), guild=g, webhook_id=None, author=BOT_OBJ.user, channel=ch, jump_url=url,
+                                    embeds=[NS(title=ch.sent[-1]["title"], description=ch.sent[-1]["text"], colour=None)]))
+        await asyncio.sleep(0.3)   # (the DMs go out in the background)
+        return web.json_response({"url": url, "draft": d, "announced": ANNOUNCED[-3:], "dms": DMS[-10:],
+                                  "announcements": CHANNELS["📢・announcements"].sent[-3:]})
+    if a == "notify_post":   # a post the bot made in a channel: what on_post makes of it
+        ch = CHANNELS[body["channel"]]
+        mid = int(body.get("id") or next(_POST_IDS))   # (the same id twice: sent once)
+        await notify.on_post(NS(id=mid, guild=g, embeds=[NS(title=body["title"], description="notes", colour=None)], webhook_id=None,
+                                author=BOT_OBJ.user, channel=ch, jump_url=f"https://discord.com/channels/{GUILD_ID}/{ch.id}/{mid}"))
+        await asyncio.sleep(0.3)
+        return web.json_response({"dms": DMS[-10:]})
+    if a == "incident":   # the status page opening or closing an outage, then one look by the alerts
+        inc = site_status.S().data["incidents"]
+        if body.get("open"):
+            inc.append({"component": body["component"], "start": int(time.time()) - 120, "end": None, "detail": "HTTP 502"})
+        else:
+            for i in inc:
+                if i["component"] == body["component"] and not i.get("end"):
+                    i["end"] = int(time.time())
+        lines = await ops.check_incidents()
+        return web.json_response({"lines": [t for _, _, t in lines], "posts": CHANNELS["📦・releases"].sent[-3:], "dms": DMS[-5:]})
+    if a == "weekly":
+        e = launcher_stats.weekly_embed()
+        return web.json_response({"title": e.title, "fields": {f.name: f.value for f in e.fields}})
+    if a == "testerstats":
+        e, data = await launcher_stats.tester_report(g)
+        return web.json_response({"data": data, "description": e.description, "fields": {f.name: f.value for f in e.fields}})
+    if a == "remind":
+        now = int(time.time())
+        r, err = reminders.add(USER_ID, reminders.parse_when(body.get("when", "in 2h")), "feed the cat")
+        if err:
+            return web.json_response({"error": err})
+        sent = await reminders.tick(now=r["at"] + 1)
+        bad = [reminders.add(USER_ID, reminders.parse_when(w), "x")[1] for w in ("whenever", "30s", "in 90d")]
+        return web.json_response({"at": r["at"], "in": r["at"] - now, "sent": sent, "dm": DMS[-1:], "refused": bad,
+                                  "boss": reminders.next_boss(now, True, 5)})
+    if a == "limits":   # config.json > launcher > limits, for one check (None takes it away)
+        if body.get("limits") is None:
+            Ctx.CFG["launcher"].pop("limits", None)
+        else:
+            Ctx.CFG["launcher"]["limits"] = body["limits"]
+        return web.json_response({"ok": True})
+    if a == "api_embed":
+        e = ops.api_embed()
+        return web.json_response({"description": e.description, "fields": [f.name for f in e.fields]})
+    return web.json_response({"error": "no such action"}, status=400)
+
+
+async def test_crash(request):
+    raise RuntimeError("a pretend crash, for the error answer")
+
+
 async def flusher():
     while True:
         await asyncio.sleep(2)
@@ -521,6 +735,9 @@ async def main():
     app.router.add_get("/launcher/test/roblox/authorize", fake_roblox_authorize)
     app.router.add_post("/launcher/test/set", test_set)
     app.router.add_get("/launcher/test/state", test_state)
+    app.router.add_get("/launcher/test/pic.png", test_picture)
+    app.router.add_post("/launcher/test/ops", test_ops)
+    app.router.add_get("/launcher/test/crash", test_crash)
     await api.web_server(app, "127.0.0.1", args.port)
     await start_fake_xbox(args.port - 1)
     print(f"test backend ready on {PUBLIC} (data in {WORK / 'data'})", flush=True)

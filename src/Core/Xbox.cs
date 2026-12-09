@@ -430,7 +430,7 @@ namespace ParasiteGames.Launcher.Core
                 }
                 if (XboxInstalled == null) throw new LauncherException("The Xbox said it was done, but the game isn't in its list of apps. Look in Dev Home.");
                 Toast($"{g.Name} {XboxInstalled.Version} is on your Xbox. First time? In Dev Home, set its App type to Game.");
-                if (Settings.Notifications) Noted?.Invoke($"{g.Name} is on your Xbox", $"Version {XboxInstalled.Version}. Start it from Dev Home or from here.");
+                Notify($"{g.Name} is on your Xbox", $"Version {XboxInstalled.Version}. Start it from Dev Home or from here.", "game:" + g.Key, "xbox");
                 Sound.Play("done");
                 Log.Write($"xbox: installed {g.Key} {XboxInstalled.Version}");
                 return true;

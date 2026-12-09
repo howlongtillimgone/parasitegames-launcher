@@ -36,7 +36,7 @@ namespace ParasiteGames.Launcher
         {
             base.OnStartup(e);
             if (e.Args.Length > 0 && e.Args[0] == "--make-delta") { Shutdown(Delta.Tool(e.Args)); return; }   // (publishing: tools\publish.ps1)
-            string api = null, selftest = null, play = null;
+            string api = null, selftest = null, play = null, open = null;
             var trayStart = false;
             for (var i = 0; i < e.Args.Length; i++)
             {
@@ -46,6 +46,7 @@ namespace ParasiteGames.Launcher
                 else if (a == "--data" && i + 1 < e.Args.Length) Environment.SetEnvironmentVariable("PG_LAUNCHER_DATA", e.Args[++i]);
                 else if (a == "--tray") trayStart = true;
                 else if (a == "--play" && i + 1 < e.Args.Length) play = e.Args[++i];   // a game handing over to us (its shortcut)
+                else if (a == "--open" && i + 1 < e.Args.Length) open = e.Args[++i];   // a taskbar task or desktop shortcut: codes, news, play:<game>...
             }
 
             // One launcher at a time: a second start shows the first one (even from the tray). The self-test runs on its own.
@@ -53,6 +54,7 @@ namespace ParasiteGames.Launcher
             {
                 single = new Mutex(true, @"Local\ParasiteGamesLauncher", out var first);
                 if (play != null) PlayRequest.Put(play);
+                else if (open != null) PlayRequest.Put("open:" + open);
                 if (!first)
                 {
                     PostMessage((IntPtr)0xffff, ShowMeMessage, IntPtr.Zero, IntPtr.Zero);   // (to every top-level window: only ours listens)
@@ -101,8 +103,9 @@ namespace ParasiteGames.Launcher
             // Start hidden only for the tray start-up and only if the player chose that; a --play request always shows the window.
             var hidden = trayStart && settings.StartMinimised;
             new System.Windows.Interop.WindowInteropHelper(w).EnsureHandle();   // (so a second start can wake it from the tray)
-            if (!hidden || play != null) w.Show();
-            Start(w, !hidden || play != null);
+            var asked = play != null || open != null;
+            if (!hidden || asked) w.Show();
+            Start(w, !hidden || asked);
         }
 
         // async void on purpose: it is an event-style fire-and-forget from OnStartup; failures are logged by the handler above.

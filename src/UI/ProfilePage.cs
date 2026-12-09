@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -45,7 +46,7 @@ namespace ParasiteGames.Launcher.UI
         // Redraw when: common state changes, a different profile object arrives (compared by identity, so a reload
         // always redraws), a problem message changes, or the game's save file was written (SaveStamp).
         protected override string Signature() =>
-            $"{AccessSig}|{(S.MyProfile == null ? 0 : RuntimeHelpers.GetHashCode(S.MyProfile))}|{S.ProfileProblem}|{SaveStamp()}";
+            $"{AccessSig}|{(S.MyProfile == null ? 0 : RuntimeHelpers.GetHashCode(S.MyProfile))}|{S.ProfileProblem}|{SaveStamp()}|{(S.MyBugs == null ? 0 : RuntimeHelpers.GetHashCode(S.MyBugs))}";
 
         // The save file's last-write time as text ("none" if there is no save, "?" if it can't be read). Used only in the signature.
         static string SaveStamp()
@@ -64,7 +65,7 @@ namespace ParasiteGames.Launcher.UI
         /// <remarks>async void: it is started from events and nobody waits for it.</remarks>
         public async void Load()
         {
-            await S.LoadProfile();
+            await Task.WhenAll(S.LoadProfile(), S.LoadMyBugs(), S.SyncAchievements(), S.LoadAchievementRarity());
             Refresh();
         }
 
@@ -96,10 +97,12 @@ namespace ParasiteGames.Launcher.UI
             for (var i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Place(grid, Ui.Card(DiscordPart(p)), 0, 0, 1, entering, 0);
             Place(grid, Ui.Card(RngQuestPart()), 1, 0, 2, entering, 60);
             Place(grid, Ui.Card(BlackthornPart(p)), 0, 1, 2, entering, 120);
             Place(grid, Ui.Card(TesterPart(p)), 2, 1, 1, entering, 180);
+            if (S.Api.Token != null) Place(grid, Ui.Card(BugsPart()), 0, 2, 3, entering, 240);
             root.Children.Add(new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 6, 0) });
             Children.Add(root);
         }
@@ -261,7 +264,7 @@ namespace ParasiteGames.Launcher.UI
                 sp.Children.Add(Ui.T("Not played on this PC yet. Your chapters, records and achievements show here after you play the PC build.", 13.5, Ui.Soft, wrap: true).M(0, 12));
                 if (launcherTime > 0) sp.Children.Add(Ui.T($"Played through the launcher: {Clock(launcherTime)} over {pt.Long("sessions")} sessions.", 12.5, Ui.Dim).M(0, 8));
                 sp.Children.Add(Ui.Label($"Achievements · 0 of {all.Count} · 0 / {BlackthornProgress.MaxScore} G").M(0, 22, 0, 10));
-                sp.Children.Add(AchievementGrid(all, null));
+                sp.Children.Add(AchievementGrid(all, null, S.AchievementRarity));
                 return sp;
             }
             var got = all.Count(a => save.Achieved.Contains(a.Id));
@@ -298,14 +301,22 @@ namespace ParasiteGames.Launcher.UI
                 });
             }
             sp.Children.Add(chapters);
-            sp.Children.Add(Ui.Label($"Achievements · {got} of {all.Count}").M(0, 22, 0, 10));
-            sp.Children.Add(AchievementGrid(all, save));
+            var synced = p?.Obj("achievements");
+            var achHead = new DockPanel { Margin = new Thickness(0, 22, 0, 10) };
+            var onDiscord = !S.Settings.ShareAchievements ? Ui.T("Not on Discord (Settings)", 11.5, Ui.Dim)
+                          : synced != null ? Ui.T($"On Discord · /achievements" + (S.AchievementPlayers > 1 ? $" · rarity among {S.AchievementPlayers} players" : ""), 11.5, "#8C96FF")
+                          : Ui.T("Syncing to Discord…", 11.5, Ui.Dim);
+            DockPanel.SetDock(onDiscord, Dock.Right);
+            achHead.Children.Add(onDiscord);
+            achHead.Children.Add(Ui.Label($"Achievements · {got} of {all.Count}"));
+            sp.Children.Add(achHead);
+            sp.Children.Add(AchievementGrid(all, save, S.AchievementRarity));
             return sp;
         }
 
         // The achievement tiles, two across. save is null when the game was never played here (everything shows locked).
         // A secret achievement stays hidden (name and description) until it is earned; a tooltip on an earned one gives the date.
-        static FrameworkElement AchievementGrid(List<Achievement> all, BlackthornProgress save)
+        static FrameworkElement AchievementGrid(List<Achievement> all, BlackthornProgress save, Dictionary<string, double> rarity = null)
         {
             var grid = new UniformGrid { Columns = 2 };
             // earned first (newest first), then the rest in the game's order
@@ -325,7 +336,9 @@ namespace ParasiteGames.Launcher.UI
                 };
                 DockPanel.SetDock(icon, Dock.Left);
                 tile.Children.Add(icon);
-                var score = Ui.T($"{a.Gamerscore} G", 12.5, have ? Ui.Gold : Ui.Dim, Ui.Oswald).M(10, 1, 0, 0);
+                var rare = rarity != null && rarity.TryGetValue(a.Id, out var pct) ? pct : (double?)null;
+                var score = Ui.Stack(Ui.T($"{a.Gamerscore} G", 12.5, have ? Ui.Gold : Ui.Dim, Ui.Oswald),
+                                     rare == null ? null : Ui.T(rare < 0.05 ? "nobody yet" : $"{rare:0.#}%", 10.5, rare < 10 ? "#D9A0FF" : Ui.Dim)).M(10, 1, 0, 0);
                 score.VerticalAlignment = VerticalAlignment.Top;
                 DockPanel.SetDock(score, Dock.Right);
                 tile.Children.Add(score);
@@ -375,6 +388,49 @@ namespace ParasiteGames.Launcher.UI
             sp.Children.Add(Ui.T($"{ever.Long("points"):N0} points", 20, "#FFFFFF", Ui.Oswald).M(0, 6));
             sp.Children.Add(Counts(ever).M(0, 8));
             sp.Children.Add(Ui.T("Points: a bug report 1, a report that got fixed 2 more, a feedback form 1.", 11.5, Ui.Dim, wrap: true).M(0, 14));
+            return sp;
+        }
+
+        // ===================================================================================== bug reports
+        // The player's bug reports (from the launcher, /report or in-game) with their status from the bot's tracker, newest
+        // first. A click opens the report in Discord.
+        static string StatusColour(string status) =>
+            status == "fixed" ? "#7BD08F" : status == "confirmed" ? "#F0A050" : status == "open" ? Ui.Gold : "#8A8A8A";
+
+        FrameworkElement BugsPart()
+        {
+            var sp = new StackPanel();
+            var report = Ui.Btn("SmallButton", Ui.IconText("", "REPORT A BUG", 12), () => Dialogs.BugReport(Shell));
+            var head = new DockPanel();
+            DockPanel.SetDock(report, Dock.Right);
+            head.Children.Add(report);
+            head.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#FF6A60"), Ui.Label(S.MyBugs?.Count > 0 ? $"Your bug reports · {S.MyBugsOpen} open" : "Your bug reports")));
+            sp.Children.Add(head);
+            if (S.MyBugs == null) { sp.Children.Add(Ui.T("Loading…", 13.5, Ui.Soft).M(0, 12)); return sp; }
+            if (S.MyBugs.Count == 0)
+            {
+                sp.Children.Add(Ui.T("None yet. Found something odd? Report it with pictures: it's tracked, and you'll hear in its thread when it's fixed.", 13.5, Ui.Soft, wrap: true).M(0, 12));
+                return sp;
+            }
+            foreach (var b in S.MyBugs.Take(8))
+            {
+                var status = b.Str("status") ?? "open";
+                var pill = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 1, 7, 2), Background = Ui.B("#221A1A"), MinWidth = 96,
+                                        Child = Ui.T((b.Str("label") ?? status).ToUpperInvariant(), 10.5, StatusColour(status), Ui.Oswald), VerticalAlignment = VerticalAlignment.Center };
+                var game = S.FindFamily(b.Str("game"))?.Name ?? b.Str("game");
+                var fixedIn = b.Str("fixed_in");
+                var detail = game + " · " + Ui.Ago(DateTimeOffset.FromUnixTimeSeconds(b.Long("at")).LocalDateTime)
+                             + (fixedIn != null ? $" · fixed in {fixedIn}" + (b.Bool("out") ? " (out now)" : " (coming)") : "");
+                var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0), Cursor = System.Windows.Input.Cursors.Hand, Background = System.Windows.Media.Brushes.Transparent };
+                DockPanel.SetDock(pill, Dock.Left);
+                row.Children.Add(pill);
+                row.Children.Add(Ui.Stack(Ui.T(b.Str("title") ?? "a bug", 14, Ui.Text, wrap: true), Ui.T(detail, 11.5, Ui.Dim)).M(12, 0));
+                var url = b.Str("url");
+                if (url != null) row.MouseLeftButtonUp += (o, e) => S.OpenUrl(url);
+                System.Windows.Automation.AutomationProperties.SetName(row, (b.Str("title") ?? "a bug") + ", " + (b.Str("label") ?? status));
+                sp.Children.Add(row);
+            }
+            if (S.MyBugs.Count > 8) sp.Children.Add(Ui.T($"And {S.MyBugs.Count - 8} more: /bugs in the Discord lists them all.", 12, Ui.Dim).M(0, 12));
             return sp;
         }
 

@@ -101,7 +101,8 @@ namespace ParasiteGames.Launcher.Core
             if (!alerted.Add(key)) return;
             AlertLog.Add(title);
             Log.Write("alert: " + title);
-            Alerted?.Invoke(title, text, page);
+            AddInbox("alert", title, text, page, key);
+            if (!QuietNow) Alerted?.Invoke(title, text, page);   // (quiet hours: only the inbox)
         }
     }
 }

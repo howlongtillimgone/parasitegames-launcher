@@ -46,6 +46,8 @@ namespace ParasiteGames.Launcher.Core
             Http = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate })
             { Timeout = TimeSpan.FromSeconds(25) };
             Http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+            Slow = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            Slow.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         }
 
         /// <param name="baseUrl">The bot's address, for example https://launcher.parasitegames.studio.</param>
@@ -58,11 +60,17 @@ namespace ParasiteGames.Launcher.Core
 
         /// <summary>GET a path on the bot, for example "/launcher/news".</summary>
         public Task<ApiResult> Get(string path, CancellationToken ct = default) => Send(HttpMethod.Get, path, null, ct);
+        /// <summary>A second client for big uploads (a bug report with pictures): 3 minutes instead of 25 seconds.</summary>
+        static readonly HttpClient Slow;
+
+        /// <summary>POST a big JSON body (a bug report with pictures), with a longer timeout than the rest.</summary>
+        public Task<ApiResult> PostLong(string path, object body) => Send(HttpMethod.Post, path, body, default, Slow);
+
         /// <summary>POST a JSON body (an empty object when none is given) to a path on the bot.</summary>
         public Task<ApiResult> Post(string path, object body = null, CancellationToken ct = default) => Send(HttpMethod.Post, path, body ?? new Dictionary<string, object>(), ct);
 
         // The one place requests are made. It never throws: a network failure becomes Status 0 so the UI can say "offline".
-        async Task<ApiResult> Send(HttpMethod method, string path, object body, CancellationToken ct)
+        async Task<ApiResult> Send(HttpMethod method, string path, object body, CancellationToken ct, HttpClient client = null)
         {
             var req = new HttpRequestMessage(method, Base + path);
             // The token goes in the Authorization header only, never in the URL, so it can't end up in logs or history.
@@ -70,7 +78,7 @@ namespace ParasiteGames.Launcher.Core
             if (body != null) req.Content = new StringContent(Json.Write(body), Encoding.UTF8, "application/json");
             try
             {
-                using (var r = await Http.SendAsync(req, ct).ConfigureAwait(false))
+                using (var r = await (client ?? Http).SendAsync(req, ct).ConfigureAwait(false))
                 {
                     var text = await r.Content.ReadAsStringAsync().ConfigureAwait(false);
                     var res = new ApiResult { Status = (int)r.StatusCode, Data = Json.Parse(text) };

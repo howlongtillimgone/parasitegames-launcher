@@ -695,6 +695,127 @@ namespace ParasiteGames.Launcher.Core
                      $"{toProfile} {w.Current?.Key}");
                 Shot("23_profile");
                 if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer sv) { sv.ScrollToEnd(); await Settle(400); Shot("23b_profile_achievements"); sv.ScrollToHome(); }
+
+                // ---- 1.6: achievements on Discord, the bug reporter, the inbox, taskbar requests, controller mode ----
+                // Proves: the save's achievements reach the bot; a bug report with a picture is filed and tracked; every
+                // notification lands in the inbox (and quiet hours only hold back the pop-up); a taskbar task opens the right
+                // page, also when handed over by a second start; the controller moves, presses, goes back and switches tabs.
+                s.Settings.AchievementsSig = null;
+                await s.SyncAchievements(force: true);
+                var achBot = (await s.Api.Get("/launcher/profile")).Data?.Obj("achievements");
+                Step("1.6 achievements: the save's 3 go to the bot (150 G)", achBot != null && achBot.Long("earned") == 3 && achBot.Long("gamerscore") == 150,
+                     achBot == null ? "none" : $"{achBot.Long("earned")} earned, {achBot.Long("gamerscore")} G");
+                Step("1.6 achievements: the sync says so in the inbox", s.InboxItems.Any(i => i.Kind == "achievement"), string.Join(" | ", s.InboxItems.Select(i => i.Title).Take(4)));
+                await s.LoadAchievementRarity();
+                Step("1.6 achievements: how rare each one is, from the bot", s.AchievementRarity != null && s.AchievementRarity.TryGetValue("ch1_done", out var chPct) && chPct > 0,
+                     s.AchievementPlayers);
+
+                BitmapSource Solid(int pw, int ph, byte shade)
+                {
+                    var px = new byte[pw * ph * 4];
+                    for (var i = 0; i < px.Length; i += 4) { px[i] = shade; px[i + 1] = (byte)(i / 4 % 255); px[i + 2] = 40; px[i + 3] = 255; }
+                    return BitmapSource.Create(pw, ph, 96, 96, PixelFormats.Bgra32, null, px, pw * 4);
+                }
+                var smallPic = BugPictures.From(Solid(800, 450, 90));
+                var bigPic = BugPictures.From(Solid(3200, 1800, 160));
+                Step("1.6 bug pictures: made into fresh JPEGs, big ones scaled to 2560 px", smallPic?.Jpeg?.Length > 0 && smallPic.Jpeg[0] == 0xFF && smallPic.Jpeg[1] == 0xD8
+                     && smallPic.Width == 800 && bigPic?.Width == 2560 && bigPic.Height == 1440 && smallPic.Thumb != null,
+                     $"{smallPic?.Width}x{smallPic?.Height}, {bigPic?.Width}x{bigPic?.Height}");
+                var bugGame = s.Find("blackthorn-pc");
+                Dialogs.BugReport(w, bugGame);
+                await Settle(700);
+                var formText = Texts(w);
+                Step("1.6 bug report form: the game, the questions and the picture buttons", w.CardOpen && formText.IndexOf("Report a bug", StringComparison.OrdinalIgnoreCase) >= 0 && formText.Contains("PICTURE OF THE SCREEN")
+                     && formText.Contains("the testers' bug channel"), w.CardOpen);
+                Shot("25_bug_report");
+                w.CloseCard();
+                var draft = new BugDraft { Game = bugGame, Title = "Self-test: the Ward C door", What = "The door opens into the wall (the self-test's report).",
+                                           Steps = "Walk into it.", Where = "Ward C", Version = "1.0.12.0", Platform = "PC" };
+                draft.Pictures.Add(smallPic);
+                var bugSent = await s.SendBug(draft);
+                var bugState = await BackendState();
+                Step("1.6 bug report: sent with its picture to the testers' channel", bugSent && bugState.Contains("Self-test: the Ward C door") && bugState.Contains("bug_1.jpg"), s.LastToast);
+                await s.LoadMyBugs();
+                Step("1.6 bug report: tracked, under your bug reports", s.MyBugs?.Any(b => b.Str("title") == "Self-test: the Ward C door" && b.Str("status") == "open") == true,
+                     s.MyBugs?.Count);
+
+                var notes = 0;
+                Action<string, string> countNotes = (t, x) => notes++;
+                s.Noted += countNotes;
+                var wasNotes = s.Settings.Notifications;
+                s.Settings.Notifications = true;
+                s.Notify("Self-test note", "From the self-test.", "game:rngquest");
+                Step("1.6 inbox: a note goes in the inbox and pops up", s.InboxItems.FirstOrDefault()?.Title == "Self-test note" && s.UnreadInbox > 0 && notes == 1, $"{s.UnreadInbox} unread, {notes} pop-ups");
+                var hour = DateTime.Now.Hour;
+                s.Settings.QuietHours = true; s.Settings.QuietFrom = hour; s.Settings.QuietTo = (hour + 1) % 24;
+                s.Notify("Self-test quiet note", "Quiet hours.", "inbox");
+                Step("1.6 inbox: quiet hours hold back the pop-up, not the inbox", s.QuietNow && notes == 1 && s.InboxItems.Any(i => i.Title == "Self-test quiet note"), $"{notes} pop-ups");
+                s.Settings.QuietHours = false;
+                s.Settings.Notifications = wasNotes;
+                s.Noted -= countNotes;
+                w.Navigate("inbox");
+                await Settle(900);
+                Step("1.6 inbox page: the notes, newest first, behind the bell", w.Current?.Key == "inbox" && Texts(w).Contains("Self-test quiet note") && Texts(w).Contains("unread"), w.Current?.Key);
+                Shot("26_inbox");
+
+                // the controller: A on a note opens what it's about (a clickable card, not a button)
+                DependencyObject FindNamed(DependencyObject root, string name)
+                {
+                    for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+                    {
+                        var c = VisualTreeHelper.GetChild(root, i);
+                        if (System.Windows.Automation.AutomationProperties.GetName(c) == name) return c;
+                        var r = FindNamed(c, name);
+                        if (r != null) return r;
+                    }
+                    return null;
+                }
+                w.Pad.Press(Controller.Down);
+                await Settle(300);
+                Step("1.6 controller: the first press picks something on the page", w.Pad.Selected != null && w.Pad.Active, w.Pad.Selected?.GetType().Name);
+                var firstPick = w.Pad.Selected;
+                w.Pad.Press(Controller.Down);
+                await Settle(300);
+                Step("1.6 controller: down moves on", w.Pad.Selected != null && w.Pad.Selected != firstPick, w.Pad.Selected?.GetType().Name);
+                Shot("27_controller_ring");
+                if (FindNamed(w.Current, "Self-test note") is FrameworkElement noteRow) w.Pad.Select(noteRow);
+                w.Pad.Press(Controller.A);
+                await Settle(900);
+                Step("1.6 controller: A on a note opens what it's about (RNG Quest's page)", PageKey() == "rngquest" && s.InboxItems.First(i => i.Title == "Self-test note").Read, PageKey());
+                w.Pad.Press(Controller.B);
+                await Settle(700);
+                Step("1.6 controller: B goes back from a game to the library", w.Current?.Key == "library", w.Current?.Key);
+                w.Pad.Press(Controller.RB);
+                await Settle(700);
+                var afterRb = w.Current?.Key;
+                w.Pad.Press(Controller.LB);
+                await Settle(700);
+                Step("1.6 controller: RB and LB switch tabs", afterRb == "news" && w.Current?.Key == "library", $"{afterRb}, then {w.Current?.Key}");
+                Dialogs.BugReport(w, bugGame);
+                await Settle(500);
+                w.Pad.Press(Controller.B);
+                await Settle(300);
+                Step("1.6 controller: B closes a card", !w.CardOpen, w.CardOpen);
+                w.SetBigScreen(true);
+                await Settle(900);
+                var scaled = (w.Root.LayoutTransform as ScaleTransform)?.ScaleX ?? 1;
+                Step("1.6 big screen: fills the screen, everything bigger", w.BigScreen && scaled >= 1, $"{scaled:0.00}x, {w.ActualWidth:0}x{w.ActualHeight:0}");
+                Shot("28_big_screen");
+                w.SetBigScreen(false);
+                await Settle(600);
+                Step("1.6 big screen: off again, back as it was", !w.BigScreen && w.Root.LayoutTransform == Transform.Identity, w.ActualWidth);
+
+                // taskbar tasks and desktop shortcuts: "--open what", directly and handed over by a second start
+                await w.OpenRequest("codes");
+                await Settle(900);
+                Step("1.6 taskbar: RNG Quest codes opens the codes", PageKey() == "rngquest" && (w.Current as GamePage)?.Tab == "codes", (w.Current as GamePage)?.Tab);
+                PlayRequest.Put("open:inbox");
+                w.TakePlayRequest();
+                await Settle(900);
+                Step("1.6 taskbar: a second start hands over \"open:inbox\"", w.Current?.Key == "inbox", w.Current?.Key);
+                var ico = Shortcuts.IconFor(s.Find("rngquest"));
+                var icoBytes = ico != null && File.Exists(ico) ? File.ReadAllBytes(ico) : new byte[0];
+                Step("1.6 shortcuts: a game's icon made for its shortcut", icoBytes.Length > 22 && icoBytes[0] == 0 && icoBytes[2] == 1, ico);
                 BlackthornProgress.SavePath = realSave;
 
                 // ---- the Xbox test build (1.5), on a pretend Dev Mode Xbox (the test bot's Device Portal) ----

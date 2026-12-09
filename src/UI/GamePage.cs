@@ -719,6 +719,13 @@ namespace ParasiteGames.Launcher.UI
                 if (inst != null) Add("Open the game's folder", () => Process.Start("explorer.exe", $"\"{inst.Dir}\""));
                 if (inst != null && S.JobGame == null) Add("Uninstall", async () => await S.UninstallPc(g));
             }
+            if (e.IsRoblox || PcGames.Detect(e.Install) != null)
+                Add("Add a desktop shortcut", () =>
+                {
+                    try { Shortcuts.AddToDesktop(g); S.Toast($"{g.Name} is on your desktop: it opens through the launcher."); }
+                    catch (Exception x) { Log.Error("desktop shortcut", x); S.Toast("Couldn't make the shortcut: " + x.Message); }
+                });
+            Add("Report a bug", () => Dialogs.BugReport(Shell, g));
             Add("Open the ParasiteGames Discord", () => S.OpenUrl(S.Invite));
             cm.IsOpen = true;
         }

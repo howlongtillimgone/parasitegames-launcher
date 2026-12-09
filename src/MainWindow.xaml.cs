@@ -37,7 +37,8 @@ namespace ParasiteGames.Launcher
         public Page Current { get; private set; }
         readonly Dictionary<string, Button> nav = new Dictionary<string, Button>();
         Border newsBadge, downloadChip, updateBanner, toast;
-        TextBlock newsBadgeText, downloadText, updateText;
+        TextBlock newsBadgeText, downloadText, updateText, inboxBadgeText;
+        Border inboxBadge;
         Border downloadFill;
         Button accountChip, maxButton;
         Popup accountPopup;
@@ -73,6 +74,7 @@ namespace ParasiteGames.Launcher
             State.Changed += OnChanged;
             State.ProgressChanged += () => { Current?.Progress(); UpdateDownloadChip(); };
             State.Toasted += ShowToast;
+            State.InboxChanged += () => Dispatcher.BeginInvoke(new Action(() => { UpdateTopBar(); if (Current?.Key == "inbox") Current.Refresh(); }));
             State.Noted += (t, x) => { if (!IsVisible || WindowState == WindowState.Minimized) tray?.Note(t, x); };
             // live alerts: by the clock when the window is away (a click opens the page), in the window when it's open
             State.Alerted += (t, x, page) =>
@@ -110,6 +112,12 @@ namespace ParasiteGames.Launcher
             pages["community"] = new CommunityPage(this);
             pages["settings"] = new SettingsPage(this);
             pages["profile"] = new ProfilePage(this);
+            pages["inbox"] = new InboxPage(this);
+
+            // Controller mode (1.6): a gamepad drives the window; the hint bar shows its buttons while it's in use
+            Root.Children.Add(PadHints());
+            Pad = new Controller(this);
+            Pad.ActiveChanged += () => { padHints.Visibility = Pad.Active || BigScreen ? Visibility.Visible : Visibility.Collapsed; if (Current?.Key == "settings") Current.Refresh(); };
 
             StateChanged += (s, e) =>
             {   // the glyph flips between maximise/restore; a maximised borderless window overhangs the screen, hence the thick frame
@@ -144,9 +152,7 @@ namespace ParasiteGames.Launcher
                 ShowFromTray();
                 var page = alertPage;
                 alertPage = null;
-                if (page == "rngquest") OpenGame("rngquest");
-                else if (page == "codes") OpenGame("rngquest", "codes");
-                else if (page == "community") Navigate("community");
+                if (page != null) OpenTarget(page);
             };
                 tray.Quit += () => { quitting = true; Close(); };
             }
@@ -165,6 +171,65 @@ namespace ParasiteGames.Launcher
             UpdateTopBar();
             State.UpdatePresence();
             QuietWhenAway();
+            UpdateJumpListIfChanged();
+        }
+
+        string jumpSig;
+
+        /// <summary>The taskbar's tasks follow what's installed, the role and sign-in; rebuilt only when those change.</summary>
+        void UpdateJumpListIfChanged()
+        {
+            if (selfTest) return;
+            var sig = string.Join(",", State.Games.Select(g => g.Key + (g.Entry.IsPc && PcGames.Detect(g.Entry.Install) != null ? "+" : "") + (State.HasAccess(g) ? "a" : ""))) + "|" + (State.Api.Token != null);
+            if (sig == jumpSig) return;
+            jumpSig = sig;
+            Shortcuts.UpdateJumpList(State);
+        }
+
+        /// <summary>Opens what a notification is about: rngquest, codes, community, news:&lt;id&gt;, game:&lt;key&gt;, launcher-update,
+        /// or a page's own key. Used by the inbox and by a click on a tray note.</summary>
+        public void OpenTarget(string page)
+        {
+            if (string.IsNullOrEmpty(page)) Navigate("inbox");
+            else if (page == "rngquest") OpenGame("rngquest");
+            else if (page == "codes") OpenGame("rngquest", "codes");
+            else if (page.StartsWith("news:")) Navigate("news", page.Substring(5));
+            else if (page.StartsWith("game:")) OpenGame(page.Substring(5));
+            else if (page == "launcher-update") Navigate("settings");
+            else Navigate(page);
+        }
+
+        /// <summary>Carries out a taskbar task or desktop shortcut ("--open what"): play:&lt;game&gt;, game:&lt;game&gt;, codes, news,
+        /// community, profile, inbox or updates.</summary>
+        public async Task OpenRequest(string what)
+        {
+            Log.Write("open request: " + what);
+            if (what.StartsWith("play:") || what.StartsWith("game:"))
+            {
+                var g = State.Find(what.Substring(5));
+                if (g == null) return;
+                OpenGame(g.Key);
+                if (what.StartsWith("play:") && State.ActionFor(g).Kind == ActionKind.Play) await State.Do(g);
+                return;
+            }
+            switch (what)
+            {
+                case "codes": OpenGame("rngquest", "codes"); break;
+                case "news": Navigate("news"); break;
+                case "community": Navigate("community"); break;
+                case "profile": Navigate("profile"); break;
+                case "inbox": Navigate("inbox"); break;
+                case "bug": Dialogs.BugReport(this, Current is GamePage gp ? State.Find(gp.GameKey) : null); break;
+                case "updates":
+                    State.Toast("Checking for updates…");
+                    await State.RefreshAll();
+                    await State.CheckLauncherUpdate();
+                    var games = State.Games.Where(x => State.ActionFor(x).Kind == ActionKind.Update).Select(x => x.Name).ToList();
+                    State.Toast(games.Count == 0 && State.LauncherUpdate == null ? "Everything's up to date."
+                        : string.Join(" ", new[] { games.Count > 0 ? $"An update for {string.Join(" and ", games)} is out." : null,
+                                                   State.LauncherUpdate != null ? $"Launcher {State.LauncherUpdate.Version} is out." : null }.Where(x => x != null)));
+                    break;
+            }
         }
 
         /// <summary>Music pauses while a game runs, or the launcher is hidden or minimised.</summary>
@@ -180,6 +245,116 @@ namespace ParasiteGames.Launcher
             Root.Children.Add(cardHost);
             Ui.Animate(cardHost, OpacityProperty, 1, 200);
             if (!IsVisible && !selfTest) ShowFromTray();
+        }
+
+        // ===================================================================================== controller mode (1.6)
+        /// <summary>The controller (UI/Controller.cs).</summary>
+        public Controller Pad { get; private set; }
+        Border padHints;
+        public bool BigScreen { get; private set; }
+        Rect normalBounds;
+        WindowState normalState;
+
+        /// <summary>Where the controller's ring can go: the open card, the picture viewer, the account menu, or the whole window.</summary>
+        public FrameworkElement ControllerScope() =>
+            cardHost ?? lightbox ?? (accountPopup?.IsOpen == true ? accountPopup.Child as FrameworkElement : null) ?? (FrameworkElement)Root;
+
+        /// <summary>B: close what's on top, else back to the library (from a game) or home.</summary>
+        public void ControllerBack()
+        {
+            if (cardHost != null) { CloseCard(); return; }
+            if (lightbox != null) { CloseLightbox(); return; }
+            if (accountPopup?.IsOpen == true) { accountPopup.IsOpen = false; return; }
+            if (Current is GamePage) Navigate("library");
+            else if (Current?.Key != "home") Navigate("home");
+        }
+
+        static readonly string[] Tabs = { "home", "library", "news", "community" };
+
+        /// <summary>LB/RB: the next tab along (a game's page counts as LIBRARY).</summary>
+        public void NextTab(int dir)
+        {
+            if (cardHost != null || lightbox != null) return;
+            var i = Array.IndexOf(Tabs, Current is GamePage ? "library" : Current?.Key);
+            Navigate(Tabs[((i < 0 ? (dir > 0 ? -1 : 0) : i) + dir + Tabs.Length) % Tabs.Length]);
+        }
+
+        /// <summary>Scrolls the page's list back to the top.</summary>
+        public void ScrollPageTo(double y)
+        {
+            ScrollViewer Find(DependencyObject d)
+            {
+                for (var i = 0; d != null && i < VisualTreeHelper.GetChildrenCount(d); i++)
+                {
+                    var c = VisualTreeHelper.GetChild(d, i);
+                    if (c is ScrollViewer sv && sv.IsVisible) return sv;
+                    var deeper = Find(c);
+                    if (deeper != null) return deeper;
+                }
+                return null;
+            }
+            Find(Current)?.ScrollToVerticalOffset(y);
+        }
+
+        /// <summary>Big screen: the whole screen (over the taskbar) with everything bigger, for a TV. Y on the controller.</summary>
+        public void SetBigScreen(bool on)
+        {
+            if (on == BigScreen) return;
+            BigScreen = on;
+            if (on)
+            {
+                normalState = WindowState;
+                normalBounds = new Rect(Left, Top, Width, Height);
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                var px = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+                var m = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+                var tl = m.Transform(new Point(px.Left, px.Top));
+                var br = m.Transform(new Point(px.Right, px.Bottom));
+                WindowState = WindowState.Normal;
+                Left = tl.X; Top = tl.Y; Width = br.X - tl.X; Height = br.Y - tl.Y;
+                Frame.BorderThickness = new Thickness(0);
+                var scale = Math.Max(1.0, Math.Min(1.35, Math.Min(Width / 1320.0, Height / 800.0)));
+                Root.LayoutTransform = new ScaleTransform(scale, scale);
+                Log.Write($"big screen on ({scale:0.00}x)");
+            }
+            else
+            {
+                Root.LayoutTransform = Transform.Identity;
+                Frame.BorderThickness = new Thickness(1);
+                Left = normalBounds.Left; Top = normalBounds.Top; Width = normalBounds.Width; Height = normalBounds.Height;
+                WindowState = normalState;
+                Log.Write("big screen off");
+            }
+            padHints.Visibility = Pad.Active || BigScreen ? Visibility.Visible : Visibility.Collapsed;
+            if (Current?.Key == "settings") Current.Refresh();
+        }
+
+        // The buttons, at the bottom, while the controller is in use or in big screen.
+        FrameworkElement PadHints()
+        {
+            UIElement Hint(string button, string colour, string what)
+            {
+                var badge = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Background = Ui.B(colour), Margin = new Thickness(0, 0, 7, 0),
+                                         Child = new TextBlock { Text = button, FontSize = button.Length > 1 ? 8.5 : 11.5, FontWeight = FontWeights.Bold, Foreground = Ui.B("#FFFFFF"),
+                                                                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+                return Ui.Row(0, badge, Ui.T(what, 12.5, Ui.Soft)).M(0, 0, 22, 0);
+            }
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            row.Children.Add(Hint("A", "#3E9B4F", "Select"));
+            row.Children.Add(Hint("B", "#B8342C", "Back"));
+            row.Children.Add(Hint("LB", "#3A3434", "RB  Tabs"));
+            row.Children.Add(Hint("Y", "#B8922C", "Big screen"));
+            row.Children.Add(Hint("☰", "#3A3434", "Account"));
+            row.Children.Add(Hint("⧉", "#3A3434", "Notifications"));
+            padHints = new Border
+            {
+                Child = row, Padding = new Thickness(18, 8, 0, 8), Margin = new Thickness(0, 0, 0, 14), CornerRadius = new CornerRadius(20),
+                Background = Ui.B("#E0100C0C"), BorderBrush = Ui.B("#2E2424"), BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+            };
+            Panel.SetZIndex(padHints, 9000);
+            return padHints;
         }
 
         /// <summary>Removes the card shown by ShowCard (if any).</summary>
@@ -209,6 +384,7 @@ namespace ParasiteGames.Launcher
         {
             // PlayRequest is a hand-over file/slot written by a second launcher start (--play); null when there is nothing waiting.
             var key = PlayRequest.Take();
+            if (key != null && key.StartsWith("open:")) { await OpenRequest(key.Substring(5)); return; }   // a taskbar task or desktop shortcut
             var g = key != null ? State.Find(key) : null;
             if (g == null || !g.Entry.IsPc) return;
             Log.Write("play request from " + key + "'s shortcut");
@@ -259,7 +435,7 @@ namespace ParasiteGames.Launcher
             if (page == null) return;
             State.SetPresencePage(page.Key == "game" ? $"Looking at {PresenceName(State.Find(((GamePage)page).GameKey))}"
                 : page.Key == "home" ? "On the home page" : page.Key == "library" ? "Browsing the library" : page.Key == "news" ? "Reading the news"
-                : page.Key == "community" ? "On the community page" : page.Key == "profile" ? "Looking at their profile" : "In the settings");
+                : page.Key == "community" ? "On the community page" : page.Key == "inbox" ? "Reading their notifications" : page.Key == "profile" ? "Looking at their profile" : "In the settings");
         }
 
         string PresenceName(Game g) => g == null ? null : State.FamilyOf(g)?.Many == true ? $"{g.Name} ({g.Entry.Edition})" : g.Name;
@@ -369,6 +545,26 @@ namespace ParasiteGames.Launcher
             System.Windows.Automation.AutomationProperties.SetName(mute, "Mute");
             WindowChrome.SetIsHitTestVisibleInChrome(mute, true);
             right.Children.Add(mute);
+            // the notification inbox: a bell with the unread count (1.6)
+            inboxBadgeText = Ui.T("", 9.5, "#FFFFFF", bold: true);
+            inboxBadgeText.HorizontalAlignment = HorizontalAlignment.Center;
+            inboxBadge = new Border { Background = Ui.B(Ui.Red), CornerRadius = new CornerRadius(7), Padding = new Thickness(4, 0, 4, 1), MinWidth = 14,
+                                      Child = inboxBadgeText, Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right,
+                                      VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 2, 0), IsHitTestVisible = false };
+            var bellBox = new Grid { Width = 40, Height = 36 };
+            var bellGlyph = Ui.Glyph("", 15, Ui.Soft);
+            bellGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            bellGlyph.VerticalAlignment = VerticalAlignment.Center;
+            bellBox.Children.Add(bellGlyph);
+            bellBox.Children.Add(inboxBadge);
+            var bell = Ui.Btn("LinkButton", bellBox, () => Navigate("inbox"), "Notifications");
+            bell.Margin = new Thickness(0, 14, 2, 0);
+            bell.Height = 36;
+            bell.Width = 40;
+            System.Windows.Automation.AutomationProperties.SetName(bell, "Notifications");
+            WindowChrome.SetIsHitTestVisibleInChrome(bell, true);
+            nav["inbox"] = bell;
+            right.Children.Add(bell);
             var gear = Ui.Btn("LinkButton", Ui.Glyph("", 15, Ui.Soft), () => Navigate("settings"), "Settings");
             gear.Margin = new Thickness(0, 14, 10, 0);
             gear.Height = 36;
@@ -406,6 +602,9 @@ namespace ParasiteGames.Launcher
             var unread = State.UnreadNews;
             newsBadge.Visibility = unread > 0 && Current?.Key != "news" ? Visibility.Visible : Visibility.Collapsed;
             newsBadgeText.Text = unread > 9 ? "9+" : unread.ToString();
+            var inboxUnread = State.UnreadInbox;
+            inboxBadge.Visibility = inboxUnread > 0 ? Visibility.Visible : Visibility.Collapsed;
+            inboxBadgeText.Text = inboxUnread > 9 ? "9+" : inboxUnread.ToString();
             updateBanner.Visibility = State.LauncherUpdate != null && !selfTest ? Visibility.Visible : Visibility.Collapsed;
             if (State.LauncherUpdate != null) updateText.Text = $"Launcher {State.LauncherUpdate.Version} is out.";
             UpdateDownloadChip();

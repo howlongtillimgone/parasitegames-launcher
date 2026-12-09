@@ -63,6 +63,13 @@ namespace ParasiteGames.Launcher.Core
             catch (Exception) { return new string[0]; }
         }
 
+        /// <summary>The end of the game's last log (the last ~400 KB), names taken out, for a bug report. Null when there's none.</summary>
+        public static string LastLog(string company = "Blackthorn", string product = "Blackthorn")
+        {
+            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow", company, product, "Player.log");
+            return File.Exists(path) ? Scrub(Tail(path, 400_000)) : null;
+        }
+
         /// <summary>A crash report, if this session ended in one (else null). Call it once, right after the game process exits.</summary>
         /// <param name="exitCode">The game's exit code. A normal quit is 0, so only a new crash folder or a non-zero code counts.</param>
         public CrashReport Check(int exitCode)
