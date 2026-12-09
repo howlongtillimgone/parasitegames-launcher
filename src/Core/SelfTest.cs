@@ -196,12 +196,13 @@ namespace ParasiteGames.Launcher.Core
                 if (s.Api.Token != null) await s.SignOut();
                 await s.RefreshAll();
                 // Proves: the game list comes from the bot, editions are grouped into families, and the music files are readable.
-                Step("catalog: 3 games from the bot", s.Games.Count == 3, string.Join(", ", s.Games.Select(g => g.Key)));
+                Step("catalog: 3 games from the bot, plus the Xbox edition made from the PC build's", s.Games.Count == 4 && s.Games.Count(g => !g.Entry.IsXbox) == 3
+                     && s.Find("blackthorn-xbox")?.Entry.ParentKey == "blackthorn-pc", string.Join(", ", s.Games.Select(g => g.Key)));
                 var pc = s.Find("blackthorn-pc");
                 Step("catalog: the PC build's gallery", pc.Entry.Gallery.Count >= 3, pc.Entry.Gallery.Count);
                 s.Settings.Editions.Clear();
                 var bt = s.FindFamily("blackthorn");
-                Step("one card per game: Blackthorn's Roblox preview and PC test build together", s.Families.Count == 2 && bt?.Editions.Count == 2,
+                Step("one card per game: Blackthorn's Roblox preview, PC and Xbox test builds together", s.Families.Count == 2 && bt?.Editions.Count == 3,
                      string.Join(", ", s.Families.Select(f => $"{f.Key} ({string.Join(" + ", f.Editions.Select(x => x.Entry.Edition))})")));
                 Sound.Enabled = true; Sound.Volume = 0; Sound.UiSounds = false;   // (the music plays at volume 0: nothing is heard)
                 Step("sounds: the UI sounds and both themes are there and load", Sound.CheckFiles() == null, Sound.CheckFiles());
@@ -818,61 +819,156 @@ namespace ParasiteGames.Launcher.Core
                 Step("1.6 shortcuts: a game's icon made for its shortcut", icoBytes.Length > 22 && icoBytes[0] == 0 && icoBytes[2] == 1, ico);
                 BlackthornProgress.SavePath = realSave;
 
-                // ---- the Xbox test build (1.5), on a pretend Dev Mode Xbox (the test bot's Device Portal) ----
-                // Proves the whole Xbox path against a stand-in Device Portal: wrong password refused, right one accepted (and stored encrypted),
-                // the package and its dependency uploaded main-first, started, and forgotten again.
+                // ---- the Xbox test build (1.5, reworked in 1.7), on a pretend Dev Mode Xbox (the test bot's Device Portal) ----
+                // Proves: the Xbox edition with its own button and Build tab; the setup guide, finding the Xbox and the step-by-step
+                // check; install, play, stop and playtime (with the feedback form); a screenshot and the game's log for bug reports;
+                // a new build downloaded ahead, then put on by itself; an older build put back; removing it; several Xboxes.
                 var xboxAt = $"http://127.0.0.1:{new Uri(s.Api.Base).Port - 1}";
                 await Api.Http.PostAsync(xboxAt + "/xbox/test/reset", new StringContent(""));
-                var xdir = Path.Combine(dir, "xbox_build");
-                Directory.CreateDirectory(xdir);
-                var xMain = Path.Combine(xdir, "Blackthorn_1.0.11.0_x64_Master.msix");
-                var xDep = Path.Combine(xdir, "Microsoft.VCLibs.x64.14.00.appx");
-                var xRandom = new Random(3);
-                var xMainBytes = new byte[3_000_000];
-                xRandom.NextBytes(xMainBytes);
-                File.WriteAllBytes(xMain, xMainBytes);
-                var xDepBytes = new byte[200_000];
-                xRandom.NextBytes(xDepBytes);
-                File.WriteAllBytes(xDep, xDepBytes);
-                var xRel = new Dictionary<string, object>
+                var asked = new List<string>();
+                var realAsk = s.AskYesNo;
+                s.AskYesNo = q => { asked.Add(q); return true; };
+                XboxFinder.SearchNetwork = false;   // (never the real network: only the pretend Xbox's address)
+                XboxFinder.TestAddresses = new List<string> { xboxAt };
+                string XboxPackage(string version, string tag, int seed)
                 {
-                    ["tag"] = "blackthorn-xbox-v1.0.11.0", ["name"] = "Blackthorn 1.0.11.0 (Xbox test build)", ["notes"] = "- The Xbox test build", ["published"] = "2026-12-08T07:20:00Z",
-                    ["assets"] = new object[]   // (the dependency listed first: the launcher still sends the main package first)
+                    var xdir = Path.Combine(dir, "xbox_build", version);
+                    Directory.CreateDirectory(xdir);
+                    var rnd = new Random(seed);
+                    var main = Path.Combine(xdir, $"Blackthorn_{version}_x64_Master.msix");
+                    var dep = Path.Combine(xdir, "Microsoft.VCLibs.x64.14.00.appx");
+                    var mb = new byte[2_000_000 + seed]; rnd.NextBytes(mb); File.WriteAllBytes(main, mb);
+                    var db = new byte[200_000]; rnd.NextBytes(db); File.WriteAllBytes(dep, db);
+                    return main;
+                }
+                Dictionary<string, object> XboxRelease(string version, string published, int seed)
+                {
+                    var main = XboxPackage(version, "blackthorn-xbox-v" + version, seed);
+                    var dep = Path.Combine(Path.GetDirectoryName(main), "Microsoft.VCLibs.x64.14.00.appx");
+                    return new Dictionary<string, object>
                     {
-                        new Dictionary<string, object> { ["name"] = Path.GetFileName(xDep), ["path"] = xDep },
-                        new Dictionary<string, object> { ["name"] = Path.GetFileName(xMain), ["path"] = xMain },
-                    },
-                };
-                await Admin(Set("releases", new List<object>(relNow) { xRel }.ToArray()));
-                w.OpenGame("blackthorn-pc", "build");
-                await Settle(1800);
-                if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer xsv0) { xsv0.ScrollToEnd(); await Settle(400); }
-                Shot("25_xbox_set_up");
-                Step("Xbox: the PC build's Build tab shows the Xbox build and offers to set up an Xbox", Texts(w).Contains("SET UP MY XBOX") && s.XboxLatest?.Version == "1.0.11.0"
+                        ["tag"] = "blackthorn-xbox-v" + version, ["name"] = $"Blackthorn {version} (Xbox test build)", ["notes"] = $"- Xbox build {version}", ["published"] = published,
+                        ["assets"] = new object[]   // (the dependency listed first: the launcher still sends the main package first)
+                        {
+                            new Dictionary<string, object> { ["name"] = Path.GetFileName(dep), ["path"] = dep },
+                            new Dictionary<string, object> { ["name"] = Path.GetFileName(main), ["path"] = main },
+                        },
+                    };
+                }
+                var x11 = XboxRelease("1.0.11.0", "2026-12-08T07:20:00Z", 3);
+                await Admin(Set("releases", new List<object>(relNow) { x11 }.ToArray()));
+                await s.RefreshAll();
+                var xg = s.XboxGame;
+                var btx = s.FindFamily("blackthorn");
+                Step("Xbox: its own edition of Blackthorn (a third pill), with SET UP YOUR XBOX", xg?.Key == "blackthorn-xbox" && btx?.Editions.Count == 3 && btx.HasXbox
+                     && s.ActionFor(xg).Kind == ActionKind.XboxSetUp, string.Join(", ", btx?.Editions.Select(e => e.Key) ?? new string[0]));
+                w.OpenGame("blackthorn-xbox");
+                await s.RefreshXbox(xg);
+                await Settle(1500);
+                Shot("25_xbox_edition");
+                Step("Xbox: its page has the button, the latest build and its notes", Texts(w).Contains("SET UP YOUR XBOX") && Texts(w).Contains("XBOX TEST BUILD") && s.XboxLatest?.Version == "1.0.11.0"
                      && s.XboxLatest.Files.Count == 2 && s.XboxLatest.Files[0].Main, s.XboxLatest?.Version);
-                var xBad = await s.ConnectXbox(xboxAt, "selftest", "wrong-password", false, pc);
-                Step("Xbox: a wrong password is turned down, saying so", xBad != null && xBad.Contains("user name or password") && !s.XboxSetUp, xBad);
-                var xGood = await s.ConnectXbox(xboxAt, "selftest", "xbox-pass", true, pc);
-                Step("Xbox: connects with Device Portal's user name and password (the password kept encrypted)", xGood == null && s.XboxSetUp && s.Settings.XboxPass != null
-                     && !s.Settings.XboxPass.Contains("xbox-pass") && s.XboxPassword == "xbox-pass" && s.XboxInstalled == null, xGood);
-                var xInstalled = await s.InstallOnXbox(pc);
+                Dialogs.XboxSetup(w, xg);
+                await Settle(700);
+                Shot("26_xbox_setup_guide");
+                Step("Xbox setup guide: the four steps", w.CardOpen && Texts(w).Contains("Developer Mode") && Texts(w).Contains("Device Portal") && Texts(w).Contains("FIND MY XBOX"), null);
+                w.CloseCard();
+                var xFound = await XboxFinder.Look(XboxFinder.TestAddresses);
+                var mdnsQ = XboxFinder.Query("_wdp._tcp.local");
+                Step("Xbox: finding it (Device Portal answers at the address), and the network question is well formed", xFound.Any(f => f.Address == xboxAt)
+                     && mdnsQ.Length == 33 && mdnsQ[5] == 1 && mdnsQ[12] == 4 && mdnsQ[mdnsQ.Length - 3] == 12, string.Join(", ", xFound.Select(f => f.Address)));
+                var nowhere = await XboxFinder.Check("http://127.0.0.1:1", "selftest", "x", null);
+                var wrongPw = await XboxFinder.Check(xboxAt, "selftest", "wrong-password", null);
+                Step("Xbox check: says plainly when nothing answers, and when the password is wrong", nowhere.Count == 1 && !nowhere[0].Ok && nowhere[0].Text.Contains("Nothing answers")
+                     && wrongPw.Any(x => x.Name == "Device Portal" && x.Ok) && wrongPw.Last().Name == "Sign in" && !wrongPw.Last().Ok && wrongPw.Last().Text.Contains("user name or password is wrong"),
+                     string.Join(" | ", wrongPw.Select(x => x.Name + (x.Ok ? " ok" : " FAIL"))));
+                var xGood = await s.ConnectXbox(xboxAt, "selftest", "xbox-pass", true, xg, "Living room");
+                Step("Xbox: connects and remembers it by name (the password encrypted)", xGood == null && s.XboxSetUp && s.XboxLabel == "Living room" && s.XboxConsoles.Count == 1
+                     && s.Settings.XboxPass != null && !s.Settings.XboxPass.Contains("xbox-pass") && s.XboxInstalled == null && s.ActionFor(xg).Kind == ActionKind.Install, xGood);
+                await s.Do(xg);   // INSTALL ON XBOX
                 var xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
                 var xParts = xState.Arr("uploads").LastOrDefault()?.Arr("parts");
-                Step("Xbox: downloads it, sends the package and its dependency (main first, with the CSRF token), the Xbox installs it",
-                     xInstalled && s.XboxInstalled?.Version == "1.0.11.0" && xParts?.Count == 2 && xParts[0].Str("filename") == Path.GetFileName(xMain) && xParts[0].Long("size") == xMainBytes.Length
-                     && xParts[1].Str("filename") == Path.GetFileName(xDep) && xParts[1].Long("size") == xDepBytes.Length, s.LastToast);
-                w.OpenGame("blackthorn-pc", "build");
+                Step("Xbox: INSTALL ON XBOX downloads it and sends the package and its dependency, main first", s.XboxInstalled?.Version == "1.0.11.0" && xParts?.Count == 2
+                     && xParts[0].Str("filename") == "Blackthorn_1.0.11.0_x64_Master.msix" && xParts[1].Str("filename") == "Microsoft.VCLibs.x64.14.00.appx"
+                     && s.ActionFor(xg).Kind == ActionKind.Play && s.InboxItems.Any(i => i.Title.Contains("is on your Xbox")), s.LastToast);
+                w.OpenGame("blackthorn-xbox", "build");
                 await Settle(1500);
-                if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer xsv) { xsv.ScrollToEnd(); await Settle(400); }
-                Shot("26_xbox_installed");
+                Shot("27_xbox_build_tab");
                 var xShown = Texts(w);
-                Step("Xbox: the Build tab says it's on the Xbox and up to date", xShown.Contains("up to date") && xShown.Contains("START ON XBOX"), null);
-                var xStarted = await s.StartOnXbox(pc);
+                Step("Xbox: its Build tab shows the Xbox, PLAY ON XBOX and every Xbox build", xShown.Contains("Living room") && xShown.Contains("PLAY ON XBOX") && xShown.Contains("on your Xbox")
+                     && s.XboxBuilds?.Count == 1, s.XboxBuilds?.Count);
+                await s.Do(xg);   // PLAY ON XBOX
                 xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
-                Step("Xbox: START ON XBOX starts it there", xStarted && xState.Arr("launched").Any(l => l.Str("appid") == "Blackthorn_selftest01!App" && l.Str("package").StartsWith("Blackthorn_1.0.11.0")), s.LastToast);
+                Step("Xbox: PLAY ON XBOX starts it, and the launcher sees it running", xState.Arr("launched").Any(l => l.Str("appid") == "Blackthorn_selftest01!App") && xState.Bool("running")
+                     && s.XboxRunning && s.ActionFor(xg).Kind == ActionKind.Running, s.LastToast);
+                s.PretendXboxSession(15);
+                var feedbackShown = false;
+                Action<Game, string> onFeedback = (fg, fv) => feedbackShown = fv == "1.0.11.0-Xbox";
+                s.FeedbackWanted += onFeedback;
+                await Admin(Set("reset_feedback", true));
+                await s.StopOnXbox(xg);
+                await Settle(1500);
+                s.FeedbackWanted -= onFeedback;
+                if (w.CardOpen) { Shot("28_xbox_feedback"); w.CloseCard(); }
+                xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                var playState = await BackendState();
+                Step("Xbox: stopping it ends the session: playtime as 1.0.11.0-Xbox, then the Xbox feedback form", xState.Long("stopped") == 1 && !s.XboxRunning
+                     && playState.Contains("1.0.11.0-Xbox") && feedbackShown, $"stopped {xState.Long("stopped")}, feedback {feedbackShown}");
+                var xShot = await s.XboxScreenshot();
+                var xLog = await s.XboxLog(xg);
+                Step("Xbox: a picture of its screen, and the game's log with the user name taken out", xShot?.Width == 1920 && xShot.Jpeg[0] == 0xFF
+                     && xLog != null && xLog.Contains("Ward C door opened") && !xLog.Contains(Environment.UserName + "\\x"), $"{xShot?.Width}, {xLog?.Length}");
+                var xDraft = new BugDraft { Game = xg, Title = "Self-test: on the Xbox", What = "Something odd on the Xbox (the self-test's report).", Version = "1.0.11.0", Platform = "Xbox", WithLog = true };
+                xDraft.Pictures.Add(xShot);
+                var xBugSent = await s.SendBug(xDraft);
+                var xBugState = await BackendState();
+                Step("Xbox: a bug report with the Xbox's picture and log", xBugSent && xBugState.Contains("Self-test: on the Xbox") && xBugState.Contains("Player_1.0.11.0.log"), s.LastToast);
+                Dialogs.BugReport(w, xg);
+                await Settle(600);
+                Step("Xbox: the bug form offers PICTURE FROM MY XBOX and the Xbox's log", Texts(w).Contains("PICTURE FROM MY XBOX") && Texts(w).Contains("log from your Xbox"), null);
+                w.CloseCard();
+                // a new build: downloaded ahead, then on by itself
+                var x12 = XboxRelease("1.0.12.0", "2026-12-09T09:00:00Z", 7);
+                await Admin(Set("releases", new List<object>(relNow) { x11, x12 }.ToArray()));
+                s.XboxAheadInTest = true;
+                s.Settings.XboxAutoUpdate = false;
+                await s.RefreshXbox(xg);
+                for (var i = 0; i < 300 && s.XboxJob != null; i++) await Task.Delay(100);
+                Step("Xbox: a new build downloads ahead, ready to send", s.XboxLatest?.Version == "1.0.12.0" && s.XboxBuilds?.Count == 2 && s.XboxReady == "1.0.12.0"
+                     && s.ActionFor(xg).Kind == ActionKind.Update && s.StatusOf(xg, out _).Contains("ready"), $"{s.XboxReady}, {s.StatusOf(xg, out _)}");
+                var uploadsBefore = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state")).Arr("uploads").Count;
+                s.Settings.XboxAutoUpdate = true;
+                await s.XboxAutoUpdateNow();
+                xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                Step("Xbox: Update my Xbox by itself puts it on (no download needed: it was ahead)", s.XboxInstalled?.Version == "1.0.12.0" && xState.Arr("uploads").Count == uploadsBefore + 1
+                     && s.InboxItems.Any(i => i.Text != null && i.Text.StartsWith("Updated by itself")), s.XboxInstalled?.Version);
+                s.Settings.XboxAutoUpdate = false;
+                s.XboxAheadInTest = false;
+                asked.Clear();
+                var putBack = await s.InstallOnXbox(xg, "1.0.11.0");
+                xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                Step("Xbox: putting an older build back asks first (saves), removes the newer one, installs the older", putBack && asked.Any(q => q.Contains("deletes")) && s.XboxInstalled?.Version == "1.0.11.0"
+                     && (xState.Get("removed") as System.Collections.IEnumerable)?.Cast<object>().Count() == 1, string.Join(" | ", asked));
+                var removed = await s.UninstallFromXbox(xg);
+                Step("Xbox: REMOVE FROM XBOX takes it off (after asking)", removed && s.XboxInstalled == null && s.ActionFor(xg).Kind == ActionKind.Install && asked.Count == 2, s.LastToast);
+                // a second Xbox (the same pretend one at another address), switching, forgetting
+                var xAt2 = xboxAt.Replace("127.0.0.1", "localhost");
+                var second = await s.ConnectXbox(xAt2, "selftest", "xbox-pass", true, xg, "Bedroom");
+                Step("Xbox: a second Xbox is added and becomes the one in use", second == null && s.XboxConsoles.Count == 2 && s.XboxLabel == "Bedroom", second);
+                s.SwitchXbox(xboxAt);
+                await Settle(800);
+                Step("Xbox: switching back to the first one", s.XboxLabel == "Living room" && s.Settings.XboxHost == xboxAt && s.XboxPassword == "xbox-pass", s.XboxLabel);
+                w.Navigate("settings");
+                await Settle(1200);
+                Step("Settings: the Xbox section (download ahead, update by itself, your Xboxes)", Texts(w).Contains("Update my Xbox by itself") && Texts(w).Contains("YOUR XBOXES") && Texts(w).Contains("2 Xboxes"), null);
+                s.ForgetXbox(xAt2);
                 s.ForgetXbox();
-                Step("Xbox: Forget clears the console's details", !s.XboxSetUp && s.Settings.XboxHost == null && s.Settings.XboxPass == null, null);
+                Step("Xbox: forgetting both clears everything", !s.XboxSetUp && s.XboxConsoles.Count == 0 && s.Settings.XboxHost == null && s.Settings.XboxPass == null, null);
+                s.AskYesNo = realAsk;
+                XboxFinder.SearchNetwork = true;
+                XboxFinder.TestAddresses = new List<string>();
                 await Admin(Set("releases", relNow));
+                await s.RefreshAll();
                 w.Navigate("settings");
                 await Settle(1500);
                 Shot("18_settings_signed_in");

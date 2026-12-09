@@ -33,7 +33,11 @@ namespace ParasiteGames.Launcher.UI
         TextBlock barLeft, barRight;
 
         /// <param name="shell">The window that shows the page.</param>
-        public GamePage(MainWindow shell) : base(shell) { }
+        public GamePage(MainWindow shell) : base(shell)
+        {
+            S.XboxChanged += () => { if (Shell.Current == this && G?.Entry.IsXbox == true) { Refresh(); Progress(); } };
+            S.XboxSetUpWanted += g => Dialogs.XboxSetup(Shell, g);
+        }
 
         /// <inheritdoc/>
         public override string Key => "game";
@@ -57,7 +61,8 @@ namespace ParasiteGames.Launcher.UI
 
         // Common state, plus the game, the tab, how many news items are about it and how many pictures can be shown.
         // (The download bar and the Xbox card are not in here: they update themselves without a redraw.)
-        protected override string Signature() => AccessSig + "|" + GameKey + "|" + Tab + "|" + S.News.Count(About) + "|" + Pictures().Count;
+        protected override string Signature() => AccessSig + "|" + GameKey + "|" + Tab + "|" + S.News.Count(About) + "|" + Pictures().Count
+            + (G?.Entry.IsXbox == true ? $"|{S.XboxSetUp}|{S.XboxLabel}|{S.XboxInstalled?.Version}|{S.XboxRunning}|{S.XboxJobKind}|{S.XboxJobVersion}|{S.XboxProblem}|{S.XboxLatest?.Version}|{S.XboxReady}|{S.XboxChecking}|{S.XboxBuilds?.Count}|{S.XboxConsoles.Count}" : "");
 
         /// <summary>Points the page at a game (and tab) before it is shown.</summary>
         /// <param name="key">The catalog key of the game or edition.</param>
@@ -67,7 +72,7 @@ namespace ParasiteGames.Launcher.UI
             GameKey = key;
             Tab = tab;
             // The BUILD tab only exists on the PC edition: if asked for from another edition, jump to the PC one (when the player may use it).
-            if (Tab == "build" && G != null && !G.Entry.IsPc && PcEdition() is Game pc) GameKey = pc.Key;
+            if (Tab == "build" && G != null && !G.Entry.IsPc && !G.Entry.IsXbox && PcEdition() is Game pc) GameKey = pc.Key;
             // Remember this edition as the one the game's cards and buttons start on next time.
             if (G != null) S.ChooseEdition(G);
         }
@@ -127,7 +132,7 @@ namespace ParasiteGames.Launcher.UI
                 var b = Ui.Btn("NavButton", label, () =>
                 {
                     Tab = k;
-                    if (k == "build" && !G.Entry.IsPc && PcEdition() is Game pc) ShowEdition(pc);   // the build tab is the PC edition's
+                    if (k == "build" && !G.Entry.IsPc && !G.Entry.IsXbox && PcEdition() is Game pc) ShowEdition(pc);   // the build tab is the PC edition's (or the Xbox one's own)
                     else Refresh(true);
                 });
                 b.Tag = Tab == k ? "on" : null;
@@ -158,7 +163,7 @@ namespace ParasiteGames.Launcher.UI
             var pics = Pictures().Count;
             yield return ("gallery", pics > 0 ? $"GALLERY  {pics}" : "GALLERY");
             yield return ("news", "NEWS");
-            if (PcEdition() != null) yield return ("build", "BUILD");
+            if (g.Entry.IsXbox ? S.HasAccess(g) : PcEdition() != null) yield return ("build", "BUILD");
         }
 
         // The main block, bottom-aligned over the art: edition pills (if several), tags, the title, tagline, stats, then the
@@ -176,7 +181,7 @@ namespace ParasiteGames.Launcher.UI
             if (many) sp.Children.Add(Ui.EditionPills(S, F, g, ShowEdition).M(0, 0, 0, 18));
             // Tags: where it plays (left out when the pills already say), players now, and the player's access to a testers-only edition.
             sp.Children.Add(Ui.Row(8,
-                many ? null : Ui.Chip(e.IsRoblox ? "" : "", e.IsRoblox ? "Roblox" + (e.Subtitle != null && e.Subtitle != "Roblox" ? " · " + e.Subtitle : "") : "Windows · " + (e.Subtitle ?? "PC"), "#CFC6BE"),
+                many || e.IsXbox ? null : Ui.Chip(e.IsRoblox ? "" : "", e.IsRoblox ? "Roblox" + (e.Subtitle != null && e.Subtitle != "Roblox" ? " · " + e.Subtitle : "") : "Windows · " + (e.Subtitle ?? "PC"), "#CFC6BE"),
                 e.IsRoblox && (g.Roblox?.Playing ?? 0) > 0 ? Ui.Chip("", $"{g.Roblox.Playing:N0} playing now", Ui.Green) : null,
                 e.TestersOnly ? (S.HasAccess(g) ? Ui.Chip("", access == AccessLevel.TesterOffline ? "Tester · offline" : "Tester access", Ui.Gold)
                                                 : Ui.Chip("", "Testers only", "#E05A50")) : null).M(0, 0, 0, 12));
@@ -195,6 +200,16 @@ namespace ParasiteGames.Launcher.UI
                 stats.Children.Add(Ui.Stat(Ui.Compact(g.Roblox.Favorites), "Favourites"));
                 if (g.Roblox.MaxPlayers > 0) stats.Children.Add(Ui.Stat(g.Roblox.MaxPlayers.ToString(), "Per server"));
                 if (g.Roblox.Updated > DateTime.MinValue) stats.Children.Add(Ui.Stat(Ui.Ago(g.Roblox.Updated.ToLocalTime()), "Updated"));
+            }
+            else if (e.IsXbox && S.HasAccess(g))
+            {
+                if (S.XboxInstalled != null) stats.Children.Add(Ui.Stat(S.XboxInstalled.Version, "On your Xbox"));
+                if (S.XboxLatest != null)
+                {
+                    stats.Children.Add(Ui.Stat(S.XboxLatest.Version, "Latest"));
+                    stats.Children.Add(Ui.Stat(PcGames.Size(S.XboxLatest.Size), "Download"));
+                    if (DateTime.TryParse(S.XboxLatest.Published, null, DateTimeStyles.RoundtripKind, out var xpub)) stats.Children.Add(Ui.Stat(Ui.Ago(xpub.ToLocalTime()), "Released"));
+                }
             }
             else if (e.IsPc)
             {
@@ -223,7 +238,7 @@ namespace ParasiteGames.Launcher.UI
 
             // A download or install is running for this game: two labels (left: stage and percent, right: sizes, speed, time
             // left) over a 580 px bar. Progress() fills them in (called once now, then by the shell as the download moves).
-            if (S.JobGame == g.Key)
+            if (S.JobGame == g.Key || e.IsXbox && S.XboxJob != null)
             {
                 bar = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = Ui.B(e.Accent), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
                 barLeft = Ui.T("Starting…", 12.5);
@@ -246,6 +261,13 @@ namespace ParasiteGames.Launcher.UI
         // build while an update waits; "check again" / "how to apply" when the player isn't a tester yet. Null for none.
         Button Secondary(Game g, GameAction a, Installed inst)
         {
+            if (g.Entry.IsXbox && S.HasAccess(g))
+            {
+                if (a.Kind == ActionKind.Update && S.XboxInstalled != null) return Ui.Btn("GhostButton", $"PLAY {S.XboxInstalled.Version}", async () => await S.StartOnXbox(g));
+                if (a.Kind == ActionKind.Running) return Ui.Btn("GhostButton", "STOP", async () => await S.StopOnXbox(g));
+                if (a.Kind == ActionKind.XboxSetUp) return Ui.Btn("GhostButton", "WHAT YOU NEED", () => S.OpenUrl("https://home.parasitegames.studio/help/#xbox-dev-mode"));
+                if (a.Kind == ActionKind.XboxCheck) return Ui.Btn("GhostButton", "XBOX SETTINGS", () => Dialogs.XboxSetup(Shell, g));
+            }
             if (g.Entry.IsRoblox) return Ui.Btn("GhostButton", "ROBLOX PAGE", () => S.OpenUrl($"https://www.roblox.com/games/{g.Entry.Place}"));
             if (a.Kind == ActionKind.Update && inst != null) return Ui.Btn("GhostButton", $"PLAY {inst.Version}", async () => await S.PlayPc(g));
             if (a.Kind == ActionKind.Apply || a.Kind == ActionKind.Join || a.Kind == ActionKind.Offline)
@@ -261,6 +283,17 @@ namespace ParasiteGames.Launcher.UI
         // The grey sentence under the buttons: what Play will do, or why the button says what it says (sign in, apply, offline...).
         string StatusLine(Game g, GameAction a, Installed inst, BuildInfo b)
         {
+            if (g.Entry.IsXbox && S.HasAccess(g))
+                switch (a.Kind)
+                {
+                    case ActionKind.XboxSetUp: return "Install it on your own Xbox in Developer Mode, from this PC, over your home network. The guide takes you through it.";
+                    case ActionKind.XboxCheck: return S.XboxProblem;
+                    case ActionKind.Busy: return null;
+                    case ActionKind.Install: return S.XboxLatest == null ? "No Xbox build is out yet." : $"{g.Name} {S.XboxLatest.Version} · {PcGames.Size(S.XboxLatest.Size)}: downloaded here, then sent to {S.XboxLabel}.";
+                    case ActionKind.Update: return S.XboxReady == S.XboxLatest?.Version ? $"{S.XboxLatest?.Version} is downloaded: updating just sends it to {S.XboxLabel}." : $"{S.XboxLatest?.Version} is out ({PcGames.Size(S.XboxLatest?.Size ?? 0)}).";
+                    case ActionKind.Running: return $"Playing on {S.XboxLabel}.";
+                    case ActionKind.Play: return $"On {S.XboxLabel}, up to date. Play starts it on the Xbox: pick up your controller.";
+                }
             if (g.Entry.IsRoblox) return RobloxInfo.PlayerInstalled() ? "Play opens the game straight in the Roblox player." : "Play opens the game's page on roblox.com (install Roblox to jump straight in).";
             switch (a.Kind)
             {
@@ -291,7 +324,7 @@ namespace ParasiteGames.Launcher.UI
             {
                 case "gallery": return Gallery(g);
                 case "news": return News(g);
-                case "build": return BuildTab(g);
+                case "build": return g.Entry.IsXbox ? XboxBuildTab(g) : BuildTab(g);
                 case "you": return RngYou();
                 case "codes": return RngCodes();
                 case "boards": return RngBoards();
@@ -326,6 +359,15 @@ namespace ParasiteGames.Launcher.UI
                                        Ui.Btn("SmallButton", "JOIN THE SERVER", () => S.OpenUrl(S.Invite)));
                 sp.Children.Add(links.M(0, 14));
                 return Scroll(sp);
+            }
+            if (e.IsXbox)
+            {
+                var xb = S.XboxLatest;
+                var xbox = new StackPanel();
+                xbox.Children.Add(Ui.Label(xb != null ? $"What's new in Xbox {xb.Version}" : "Release notes").M(0, 0, 0, 8));
+                xbox.Children.Add(Ui.Rich(string.IsNullOrWhiteSpace(xb?.Notes) ? (xb != null ? "No notes for this build." : S.XboxChecking ? "Checking for the latest Xbox build…" : "No Xbox build is out yet.") : xb.Notes,
+                                          13.5, "#C9C0B9", 21));
+                return Scroll(xbox);
             }
             S.Builds.TryGetValue(g.Key, out var b);
             var box = new StackPanel();
@@ -463,86 +505,102 @@ namespace ParasiteGames.Launcher.UI
             versions.Children.Add(Ui.Label("Every build").M(0, 0, 0, 8));
             versions.Children.Add(Ui.T("Loading…", 12.5, Ui.Dim));
             LoadVersions(g, inst, versions);
-            return Scroll(Ui.Stack(grid, buttons.M(0, 8), versions, g.Entry.Xbox != null && S.Access() == AccessLevel.Tester ? XboxPart(g) : null));
+            var xboxHint = g.Entry.Xbox != null && S.XboxGame is Game xg && S.HasAccess(xg)
+                ? Ui.Row(8, Ui.Glyph("\uE990", 12, "#7BD08F"), Ui.T("There's an Xbox test build too:", 12.5, Ui.Soft).M(0, 2), Ui.Btn("LinkButton", "the Xbox test build", () => ShowEdition(xg))).M(0, 18) : null;
+            return Scroll(Ui.Stack(grid, buttons.M(0, 8), versions, xboxHint));
         }
 
         /// <summary>
-        /// The Xbox test build (1.5): set up the Dev Mode Xbox once, then install, update and start the game on it from
-        /// here. It redraws itself as the install goes (the page's own signature doesn't follow the Xbox).
+        /// The Xbox edition's BUILD tab (1.7): the Xbox the game goes on (status, play/stop/restart, remove, check, switch,
+        /// set up), and every Xbox build, with a button to put any of them on the Xbox (an older one asks first: going back
+        /// removes the game, and its saves on the Xbox, first).
         /// </summary>
-        FrameworkElement XboxPart(Game g)
+        FrameworkElement XboxBuildTab(Game g)
         {
-            // The card sits in a ContentControl that is redrawn on its own when the Xbox state changes (S.XboxChanged,
-            // which can fire from a background thread, hence BeginInvoke).
-            var host = new ContentControl { Margin = new Thickness(0, 26, 0, 0) };
-            void Draw() => host.Content = XboxCard(g);
-            Action changed = () => host.Dispatcher.BeginInvoke(new Action(Draw));
-            // Subscribe only while the card is on screen and unsubscribe when it leaves (Unloaded): S outlives every page
-            // redraw, so a handler left behind would keep dead cards alive and redraw them forever. The "-=" before "+="
-            // makes a second Loaded harmless. On first show, also ask the Xbox what is installed (unless that is already going on).
-            host.Loaded += (s, e) =>
-            {
-                S.XboxChanged -= changed;
-                S.XboxChanged += changed;
-                Draw();
-                if (!S.XboxChecking && S.XboxJob == null) _ = S.RefreshXbox(g);
-            };
-            host.Unloaded += (s, e) => S.XboxChanged -= changed;
-            Draw();
-            return host;
-        }
-
-        // One drawing of the Xbox card, by state: not set up yet (explain, SET UP MY XBOX); a job running (progress bar and
-        // STOP, except while the console itself installs); otherwise the install / start / settings / check buttons.
-        UIElement XboxCard(Game g)
-        {
-            var x = g.Entry.Xbox;
-            var b = S.XboxLatest;
             var sp = new StackPanel();
-            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 13, "#7BD08F"), Ui.Label("On your Xbox · Developer Mode")));
-            sp.Children.Add(Ui.T(b != null ? $"{g.Name} {x.Name} {b.Version} ({PcGames.Size(b.Size)})" : S.XboxChecking ? "Looking for the newest Xbox build…" : "No Xbox build is out yet.",
-                                 16, Ui.Text, Ui.Oswald).M(0, 8));
+            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 13, "#7BD08F"), Ui.Label("Your Xbox · Developer Mode")));
             if (!S.XboxSetUp)
             {
-                sp.Children.Add(Ui.T("Install it straight onto your own Xbox in Developer Mode, from here. Your Xbox needs Device Portal turned on " +
-                                     "(Dev Home > Remote Access Settings), with a user name and password.", 12.5, Ui.Soft, wrap: true).M(0, 6, 0, 12));
-                var set = Ui.Btn("SmallButton", "SET UP MY XBOX", () => Dialogs.XboxSetup(Shell, g));
+                sp.Children.Add(Ui.T("Install the Xbox test build on your own Xbox in Developer Mode, straight from here, over your home network. " +
+                                     "The guide takes you through it: Developer Mode, Device Portal, and finding your Xbox.", 13.5, Ui.Soft, wrap: true).M(0, 8, 0, 12));
+                var set = Ui.Btn("SmallButton", "SET UP YOUR XBOX", () => Dialogs.XboxSetup(Shell, g));
                 set.HorizontalAlignment = HorizontalAlignment.Left;
                 sp.Children.Add(set);
-                return Ui.Card(sp);
             }
-            var inst = S.XboxInstalled;
-            // "newer": the Xbox has a build and a still newer one is out.
-            var newer = inst != null && b != null && PcGames.CompareVersions(b.Version, inst.Version) > 0;
-            var status = S.XboxProblem ?? (inst != null ? $"On your Xbox: {inst.Version}" + (newer ? " · an update is out" : " · up to date")
-                                                        : S.XboxChecking ? "Checking your Xbox…" : "Not on your Xbox yet");
-            sp.Children.Add(Ui.T($"Xbox at {S.Settings.XboxHost} · {status}", 12.5, S.XboxProblem != null ? "#FF8A80" : Ui.Soft, wrap: true).M(0, 4, 0, 12));
-            if (S.XboxJob != null)
+            else
             {
-                var p = S.XboxProgress;
-                var f = p != null && p.Total > 0 ? Math.Min(1, (double)p.Done / p.Total) : 0;
-                var label = p?.Stage == "upload" ? $"Sending it to your Xbox · {f * 100:0}%" : p?.Stage == "xbox" ? "Your Xbox is installing it…"
-                          : p?.Stage == "verify" ? "Checking the download…" : $"Downloading · {f * 100:0}%" + (p?.BytesPerSecond > 0 ? $" · {PcGames.Size((long)p.BytesPerSecond)}/s" : "");
-                sp.Children.Add(Ui.T(label, 13, Ui.Text).M(0, 0, 0, 7));
-                sp.Children.Add(ProfilePage.Bar(p?.Stage == "xbox" ? 1 : f, Ui.Green));
-                if (p?.Stage != "xbox")
+                var inst = S.XboxInstalled;
+                var status = S.XboxProblem ?? (S.XboxRunning ? $"{g.Name} {inst?.Version} is running" : inst != null ? $"{g.Name} {inst.Version} is on it" + (S.XboxNewer ? " · an update is out" : " · up to date")
+                                                : S.XboxChecking ? "Checking your Xbox…" : $"{g.Name} isn't on it yet");
+                sp.Children.Add(Ui.T(S.XboxLabel, 20, Ui.Text, Ui.Oswald).M(0, 10, 0, 0));
+                sp.Children.Add(Ui.T($"{S.Settings.XboxHost} · {status}", 12.5, S.XboxProblem != null ? "#FF8A80" : S.XboxRunning ? Ui.Green : Ui.Soft, wrap: true).M(0, 2, 0, 12));
+                var row = new WrapPanel();
+                void Add(UIElement b) { if (b is FrameworkElement fe) fe.Margin = new Thickness(0, 0, 8, 8); row.Children.Add(b); }
+                if (inst != null && S.XboxJob == null || inst != null && S.XboxJobKind == "ahead")
                 {
-                    var stop = Ui.Btn("SmallButton", "STOP", S.StopXbox);
-                    stop.HorizontalAlignment = HorizontalAlignment.Left;
-                    stop.Margin = new Thickness(0, 12, 0, 0);
-                    sp.Children.Add(stop);
+                    if (S.XboxRunning)
+                    {
+                        Add(Ui.Btn("SmallButton", "STOP", async () => await S.StopOnXbox(g)));
+                        Add(Ui.Btn("SmallButton", "RESTART", async () => await S.RestartOnXbox(g)));
+                    }
+                    else Add(Ui.Btn("SmallButton", "PLAY ON XBOX", async () => await S.StartOnXbox(g)));
+                    Add(Ui.Btn("SmallButton", "GIVE FEEDBACK", () => Dialogs.Feedback(Shell, g, inst.Version + "-Xbox")));
+                    Add(Ui.Btn("SmallButton", "REMOVE FROM XBOX", async () => await S.UninstallFromXbox(g)));
                 }
-                return Ui.Card(sp);
+                Add(Ui.Btn("SmallButton", "CHECK AGAIN", async () => await S.RefreshXbox(g)));
+                if (S.XboxConsoles.Count > 1)
+                {
+                    var sw = Ui.Btn("SmallButton", "SWITCH XBOX", null);
+                    sw.Click += (o, x) =>
+                    {
+                        var cm = new ContextMenu { PlacementTarget = sw, Placement = PlacementMode.Bottom };
+                        foreach (var c in S.XboxConsoles)
+                        {
+                            var host = c.Str("host");
+                            var mi = new MenuItem { Header = (string.IsNullOrEmpty(c.Str("name")) ? host : $"{c.Str("name")} · {host}") + (host == S.Settings.XboxHost ? "  (current)" : "") };
+                            mi.Click += (a, b) => S.SwitchXbox(host);
+                            cm.Items.Add(mi);
+                        }
+                        cm.IsOpen = true;
+                    };
+                    Add(sw);
+                }
+                Add(Ui.Btn("SmallButton", "XBOX SETTINGS", () => Dialogs.XboxSetup(Shell, g)));
+                sp.Children.Add(row);
+                if (inst != null)
+                    sp.Children.Add(Ui.T($"First time on this Xbox: in Dev Home, select {g.Name}, then View details, and set App type to Game so it gets the console's full power.",
+                                         11.5, Ui.Dim, wrap: true).M(0, 2, 0, 0));
             }
-            var row = new WrapPanel();
-            if (b != null) row.Children.Add(Ui.Btn("SmallButton", inst == null ? "INSTALL ON XBOX" : newer ? "UPDATE ON XBOX" : "INSTALL AGAIN", async () => await S.InstallOnXbox(g)).M(0, 0, 8, 8));
-            if (inst != null) row.Children.Add(Ui.Btn("SmallButton", "START ON XBOX", async () => await S.StartOnXbox(g)).M(0, 0, 8, 8));
-            row.Children.Add(Ui.Btn("SmallButton", "XBOX SETTINGS", () => Dialogs.XboxSetup(Shell, g)).M(0, 0, 8, 8));
-            row.Children.Add(Ui.Btn("SmallButton", "CHECK AGAIN", async () => await S.RefreshXbox(g)).M(0, 0, 8, 8));
-            sp.Children.Add(row);
-            sp.Children.Add(Ui.T($"First time on this Xbox: in Dev Home, select {g.Name}, then View details, and set App type to Game so it gets the console's full power.",
-                                 11.5, Ui.Dim, wrap: true).M(0, 4));
-            return Ui.Card(sp);
+            var played = S.MyPlaytime.Obj("builds");
+            var xboxMinutes = played?.Where(kv => kv.Key.EndsWith("-Xbox")).Sum(kv => Convert.ToInt64(kv.Value ?? 0)) ?? 0;
+            if (xboxMinutes > 0) sp.Children.Add(Ui.T($"You've played {LauncherState.Duration(xboxMinutes)} on Xbox.", 12.5, Ui.Soft).M(0, 10, 0, 0));
+
+            // every Xbox build
+            var versions = new StackPanel { Margin = new Thickness(0, 22, 0, 0) };
+            versions.Children.Add(Ui.Label("Every Xbox build").M(0, 0, 0, 8));
+            var list = S.XboxBuilds ?? (S.XboxLatest != null ? new List<Dictionary<string, object>> { new Dictionary<string, object> { ["version"] = S.XboxLatest.Version, ["published"] = S.XboxLatest.Published, ["size"] = S.XboxLatest.Size } } : null);
+            if (list == null || list.Count == 0) versions.Children.Add(Ui.T(S.XboxChecking ? "Loading…" : "No Xbox build is out yet.", 12.5, Ui.Dim));
+            foreach (var b in (list ?? new List<Dictionary<string, object>>()).Take(12))
+            {
+                var v = b.Str("version");
+                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                var mine = S.XboxInstalled?.Version == v;
+                var older = S.XboxInstalled != null && PcGames.CompareVersions(v, S.XboxInstalled.Version) < 0;
+                UIElement act = mine ? Ui.T("on your Xbox", 12, Ui.Green).M(0, 4)
+                    : !S.XboxSetUp || S.XboxJob != null && S.XboxJobKind == "install" ? (UIElement)Ui.T(S.XboxJobVersion == v ? "installing…" : "", 12, Ui.Dim).M(0, 4)
+                    : Ui.Btn("LinkButton", older ? "Put this one back" : S.XboxInstalled == null ? "Install this build" : "Update to this build", async () => await S.InstallOnXbox(g, v));
+                DockPanel.SetDock(act, Dock.Right);
+                row.Children.Add(act);
+                DateTime.TryParse(b.Str("published"), null, DateTimeStyles.RoundtripKind, out var when);
+                row.Children.Add(Ui.Row(10, Ui.T(v, 14, Ui.Text, Ui.Oswald), b.Bool("nightly") ? Ui.Chip(null, "Nightly", Ui.Gold) : null,
+                                        S.XboxReady == v && !mine ? Ui.Chip(null, "Downloaded", Ui.Green) : null,
+                                        Ui.T($"{(when > DateTime.MinValue ? Ui.Ago(when.ToLocalTime()) : "")} · {PcGames.Size(b.Long("size"))}", 12, Ui.Dim).M(0, 3)));
+                versions.Children.Add(row);
+            }
+            if (S.XboxBuilds == null && S.XboxLatest != null)
+                versions.Children.Add(Ui.T("Older builds show here once the bot lists them.", 11.5, Ui.Dim).M(0, 4));
+            var terms = !string.IsNullOrEmpty(g.Entry.Terms) ? Ui.Btn("SmallButton", "TEST-BUILD TERMS", () => Shell.ShowTerms(g.Entry, readOnly: true)) : null;
+            return Scroll(Ui.Stack(Ui.Card(sp), versions, terms?.M(0, 16)));
         }
 
         /// <summary>The game's builds: go back to an older one, or try a nightly (pre-releases, for the nightly role).</summary>
@@ -719,7 +777,7 @@ namespace ParasiteGames.Launcher.UI
                 if (inst != null) Add("Open the game's folder", () => Process.Start("explorer.exe", $"\"{inst.Dir}\""));
                 if (inst != null && S.JobGame == null) Add("Uninstall", async () => await S.UninstallPc(g));
             }
-            if (e.IsRoblox || PcGames.Detect(e.Install) != null)
+            if (e.IsRoblox || e.IsXbox && S.XboxInstalled != null || e.IsPc && PcGames.Detect(e.Install) != null)
                 Add("Add a desktop shortcut", () =>
                 {
                     try { Shortcuts.AddToDesktop(g); S.Toast($"{g.Name} is on your desktop: it opens through the launcher."); }
@@ -733,8 +791,8 @@ namespace ParasiteGames.Launcher.UI
         /// <summary>Moves the download bar and its two labels (percent, sizes, speed, time left) without redrawing the page.</summary>
         public override void Progress()
         {
-            if (bar == null || S.JobProgress == null) return;
-            var p = S.JobProgress;
+            var p = G?.Entry.IsXbox == true ? S.XboxProgress : S.JobProgress;
+            if (bar == null || p == null) return;
             var f = p.Total > 0 ? Math.Min(1, (double)p.Done / p.Total) : 0;
             // 580 px is the track's width. The install stage has no real percentage, so it shows a full bar.
             bar.Width = 580 * (p.Stage == "install" ? 1 : f);
@@ -747,7 +805,11 @@ namespace ParasiteGames.Launcher.UI
                     break;
                 case "verify": barLeft.Text = $"Checking the download · {f * 100:0}%"; barRight.Text = ""; break;
                 case "install": barLeft.Text = "Installing…"; barRight.Text = ""; break;
+                case "upload": barLeft.Text = $"Sending it to {S.XboxLabel} · {f * 100:0}%"; barRight.Text = $"{PcGames.Size(p.Done)} of {PcGames.Size(p.Total)}"; break;
+                case "xbox": bar.Width = 580; barLeft.Text = "Your Xbox is installing it…"; barRight.Text = ""; break;
+                case "remove": bar.Width = 580; barLeft.Text = "Removing the other build from your Xbox first…"; barRight.Text = ""; break;
             }
+            if (G?.Entry.IsXbox == true && S.XboxJobKind == "ahead" && p.Stage == "download") barLeft.Text = $"Downloading {S.XboxJobVersion} ahead · {f * 100:0}%";
         }
     }
 }

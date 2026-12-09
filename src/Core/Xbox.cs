@@ -231,10 +231,64 @@ namespace ParasiteGames.Launcher.Core
         /// <summary>Starts the app on the console. The portal wants the app id and package name base64-encoded in the query string.</summary>
         public async Task Launch(XboxApp app, CancellationToken ct = default)
         {
-            string B64(string x) => Convert.ToBase64String(Encoding.UTF8.GetBytes(x));
             var r = await Send(HttpMethod.Post, $"/api/taskmanager/app?appid={Uri.EscapeDataString(B64(app.RelativeId))}&package={Uri.EscapeDataString(B64(app.FullName))}",
                                new StringContent(""), ct, TimeSpan.FromSeconds(30));
             await Check(r, "start it");
+        }
+
+        static string B64(string x) => Convert.ToBase64String(Encoding.UTF8.GetBytes(x));
+
+        /// <summary>Is the app running on the console now? (Device Portal's process list carries each app's package name.)</summary>
+        public async Task<bool> IsRunning(XboxApp app, CancellationToken ct = default)
+        {
+            var r = await Send(HttpMethod.Get, "/api/resourcemanager/processes", null, ct, TimeSpan.FromSeconds(20));
+            await Check(r, "list what's running");
+            var d = Json.Parse(await r.Content.ReadAsStringAsync());
+            return (d?.Arr("Processes") ?? new List<Dictionary<string, object>>())
+                .Any(p => string.Equals(p.Str("PackageFullName"), app.FullName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Stops the app on the console (as closing it would).</summary>
+        public async Task Stop(XboxApp app, CancellationToken ct = default)
+        {
+            var r = await Send(HttpMethod.Delete, $"/api/taskmanager/app?package={Uri.EscapeDataString(B64(app.FullName))}", null, ct, TimeSpan.FromSeconds(30));
+            await Check(r, "stop it");
+        }
+
+        /// <summary>Removes the app from the console. Its saves on the Xbox go with it.</summary>
+        public async Task Uninstall(XboxApp app, CancellationToken ct = default)
+        {
+            var r = await Send(HttpMethod.Delete, $"/api/app/packagemanager/package?package={Uri.EscapeDataString(app.FullName)}", null, ct, TimeSpan.FromMinutes(5));
+            await Check(r, "remove it");
+        }
+
+        /// <summary>A screenshot of what's on the TV right now (PNG or JPEG bytes).</summary>
+        public async Task<byte[]> Screenshot(CancellationToken ct = default)
+        {
+            var r = await Send(HttpMethod.Get, "/ext/screenshot?download=false&hdr=false", null, ct, TimeSpan.FromSeconds(30));
+            if ((int)r.StatusCode == 404) throw new LauncherException("This Xbox's Device Portal doesn't offer screenshots.");
+            await Check(r, "take a screenshot");
+            return await r.Content.ReadAsByteArrayAsync();
+        }
+
+        /// <summary>The game's own log from its app folder on the console (Unity writes UnityPlayer.log in TempState), or
+        /// null if the Xbox won't hand it over. Only the last ~400 KB.</summary>
+        public async Task<string> GameLog(XboxApp app, CancellationToken ct = default)
+        {
+            foreach (var (path, name) in new[] { ("\\TempState", "UnityPlayer.log"), ("\\LocalState", "UnityPlayer.log"), ("\\TempState", "Player.log"), ("\\LocalState", "Player.log") })
+            {
+                var q = $"/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname={Uri.EscapeDataString(app.FullName)}&path={Uri.EscapeDataString(path)}&filename={Uri.EscapeDataString(name)}";
+                try
+                {
+                    var r = await Send(HttpMethod.Get, q, null, ct, TimeSpan.FromSeconds(30));
+                    if (!r.IsSuccessStatusCode) continue;
+                    var text = await r.Content.ReadAsStringAsync();
+                    return text.Length > 400_000 ? text.Substring(text.Length - 400_000) : text;
+                }
+                catch (LauncherException) { throw; }
+                catch (Exception e) { Log.Write("xbox log: " + e.GetType().Name); }
+            }
+            return null;
         }
 
         /// <summary>A file as an upload part, saying how much has gone (with its length, so the upload isn't chunked).</summary>
@@ -272,70 +326,151 @@ namespace ParasiteGames.Launcher.Core
         }
     }
 
-    /// <summary>The Xbox test builds (1.5): set up the console once, then install, update and start the game on it.</summary>
+    /// <summary>
+    /// The Xbox test builds (1.5, reworked in 1.7). The Xbox is its own edition of the game (<see cref="GameEntry.IsXbox"/>),
+    /// with its own button and Build tab. Several consoles can be set up (one is current). New builds download ahead,
+    /// and can go onto the Xbox by themselves; an older build can be put back. While the launcher runs, it looks once a
+    /// minute whether the game is running on the Xbox, for tester playtime and the feedback form after a long session.
+    /// </summary>
     public partial class LauncherState
     {
-        /// <summary>The Xbox state changed (the Xbox section redraws; the rest of the app listens to Changed).</summary>
+        /// <summary>The Xbox state changed (the Xbox parts redraw; the rest of the app listens to Changed).</summary>
         public event Action XboxChanged;
-        /// <summary>The newest Xbox build the bot knows of, for the game with an Xbox entry.</summary>
-        public XboxBuild XboxLatest;          // the newest Xbox build (for the game with one)
-        /// <summary>What is on the console, as of the last time it was asked (null: not installed or not asked yet).</summary>
-        public XboxApp XboxInstalled;         // what's on the console, when it was last asked
+        /// <summary>The newest Xbox build the bot knows of.</summary>
+        public XboxBuild XboxLatest;
+        /// <summary>Every Xbox build (newest first, from /launcher/xbox/builds), for putting an older one back. Null when not known.</summary>
+        public List<Dictionary<string, object>> XboxBuilds;
+        /// <summary>What is on the current console, as of the last time it was asked (null: not installed or not asked yet).</summary>
+        public XboxApp XboxInstalled;
+        /// <summary>The game is running on the Xbox (as of the last look).</summary>
+        public bool XboxRunning;
         /// <summary>The last thing that went wrong, in words fit for the page.</summary>
-        public string XboxProblem;            // the last thing that went wrong, said plainly
-        /// <summary>Progress of the install under way (stages: download, verify, upload, xbox).</summary>
-        public Progress XboxProgress;         // the install under way ("download", "upload", "xbox")
-        /// <summary>Cancels the install in progress (null when none).</summary>
+        public string XboxProblem;
+        /// <summary>Progress of the job under way (stages: download, verify, upload, xbox, remove).</summary>
+        public Progress XboxProgress;
+        /// <summary>Cancels the job in progress (null when none). XboxJobKind: "install" or "ahead" (downloading ahead).</summary>
         public CancellationTokenSource XboxJob;
+        public string XboxJobKind, XboxJobVersion;
         /// <summary>True while <see cref="RefreshXbox"/> is running.</summary>
         public bool XboxChecking;
+        /// <summary>A build already downloaded (ahead), ready to send to the Xbox.</summary>
+        public string XboxReady;
         string xboxPassword;                  // for this run only, when it isn't remembered
+        DateTime? xboxPlayStart;              // a play session on the Xbox, seen by XboxPoll
+        string xboxPlayVersion;
+        System.Windows.Threading.DispatcherTimer xboxTimer;
+        DateTime xboxNextRefresh;
 
-        /// <summary>Raises <see cref="XboxChanged"/>.</summary>
         void XboxFire() => XboxChanged?.Invoke();
 
-        /// <summary>True when an address, user name and password are all known.</summary>
+        /// <summary>The Xbox edition (the game with Xbox test builds), or null.</summary>
+        public Game XboxGame => Games.FirstOrDefault(g => g.Entry.IsXbox);
+
+        /// <summary>True when the current console's address, user name and password are all known.</summary>
         public bool XboxSetUp => !string.IsNullOrEmpty(Settings.XboxHost) && !string.IsNullOrEmpty(Settings.XboxUser) && XboxPassword != null;
 
+        /// <summary>The current console's name (or address).</summary>
+        public string XboxLabel => string.IsNullOrEmpty(Settings.XboxName) ? Settings.XboxHost : Settings.XboxName;
+
+        /// <summary>A newer build than the one on the Xbox is out.</summary>
+        public bool XboxNewer => XboxLatest != null && XboxInstalled != null && PcGames.CompareVersions(XboxLatest.Version, XboxInstalled.Version) > 0;
+
         /// <summary>The Device Portal password: the one typed this run, else the remembered one (DPAPI-decrypted), else null.</summary>
-        public string XboxPassword
+        public string XboxPassword => xboxPassword ?? Unprotect(Settings.XboxPass);
+
+        /// <summary>Extra bytes for DPAPI, so a remembered password only decrypts here, for this Windows user.</summary>
+        static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ParasiteGames.Xbox");
+        static string Protect(string pw) => pw == null ? null : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(pw), Entropy, DataProtectionScope.CurrentUser));
+        static string Unprotect(string s)
         {
-            get
-            {
-                if (xboxPassword != null) return xboxPassword;
-                if (string.IsNullOrEmpty(Settings.XboxPass)) return null;
-                try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Settings.XboxPass), Entropy, DataProtectionScope.CurrentUser)); }
-                catch (Exception) { return null; }
-            }
+            if (string.IsNullOrEmpty(s)) return null;
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), Entropy, DataProtectionScope.CurrentUser)); }
+            catch (Exception) { return null; }
         }
 
-        /// <summary>Extra bytes for DPAPI, so the remembered password only decrypts here, for this Windows user.</summary>
-        static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ParasiteGames.Xbox");
-
-        /// <summary>A portal client for the saved console. Callers dispose it.</summary>
+        /// <summary>A portal client for the current console. Callers dispose it.</summary>
         XboxPortal Portal() => new XboxPortal(Settings.XboxHost, Settings.XboxUser, XboxPassword, Settings.XboxCert);
 
-        /// <summary>Connects to the console with these details; on success they're kept (the password encrypted for this Windows user, if remember).</summary>
+        // ===================================================================================== the consoles
+        /// <summary>Every Xbox set up on this PC: {name, host, user, cert, pass}; the current one is marked by its host.</summary>
+        public List<Dictionary<string, object>> XboxConsoles => Settings.XboxConsoles;
+
+        /// <summary>Saves the current console into the list (a new one is added; the same address is updated).</summary>
+        void RememberConsole()
+        {
+            if (string.IsNullOrEmpty(Settings.XboxHost)) return;
+            var list = Settings.XboxConsoles;
+            var c = list.FirstOrDefault(x => string.Equals(x.Str("host"), Settings.XboxHost, StringComparison.OrdinalIgnoreCase));
+            if (c == null) list.Add(c = new Dictionary<string, object>());
+            c["name"] = Settings.XboxName; c["host"] = Settings.XboxHost; c["user"] = Settings.XboxUser; c["cert"] = Settings.XboxCert; c["pass"] = Settings.XboxPass;
+        }
+
+        /// <summary>Makes another saved console the current one (its game, builds and running state are asked again).</summary>
+        public void SwitchXbox(string host)
+        {
+            var c = Settings.XboxConsoles.FirstOrDefault(x => string.Equals(x.Str("host"), host, StringComparison.OrdinalIgnoreCase));
+            if (c == null) return;
+            RememberConsole();
+            Settings.XboxHost = c.Str("host"); Settings.XboxUser = c.Str("user"); Settings.XboxCert = c.Str("cert"); Settings.XboxPass = c.Str("pass"); Settings.XboxName = c.Str("name");
+            xboxPassword = null; XboxInstalled = null; XboxRunning = false; XboxProblem = null; xboxPlayStart = null;
+            Settings.Save();
+            XboxFire();
+            _ = RefreshXbox(XboxGame);
+        }
+
+        /// <summary>Renames the current console ("Living room").</summary>
+        public void RenameXbox(string name)
+        {
+            Settings.XboxName = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+            RememberConsole();
+            Settings.Save();
+            XboxFire();
+        }
+
+        /// <summary>Forgets a console (the current one when host is null): address, user, password, certificate.
+        /// If it was the current one and others are saved, the first of them becomes current.</summary>
+        public void ForgetXbox(string host = null)
+        {
+            host = host ?? Settings.XboxHost;
+            Settings.XboxConsoles.RemoveAll(x => string.Equals(x.Str("host"), host, StringComparison.OrdinalIgnoreCase));
+            if (string.Equals(host, Settings.XboxHost, StringComparison.OrdinalIgnoreCase))
+            {
+                Settings.XboxHost = Settings.XboxUser = Settings.XboxPass = Settings.XboxCert = Settings.XboxName = null;
+                xboxPassword = null; XboxInstalled = null; XboxRunning = false; XboxProblem = null; xboxPlayStart = null;
+                if (Settings.XboxConsoles.FirstOrDefault() is Dictionary<string, object> next) { Settings.Save(); SwitchXbox(next.Str("host")); return; }
+            }
+            Settings.Save();
+            XboxFire();
+        }
+
+        /// <summary>Connects with these details; on success this console becomes the current one and is saved (the password
+        /// encrypted for this Windows user, if remember). Its name defaults to the one the console gives.</summary>
         /// <returns>Null on success, otherwise the message to show.</returns>
-        public async Task<string> ConnectXbox(string host, string user, string password, bool remember, Game g = null)
+        public async Task<string> ConnectXbox(string host, string user, string password, bool remember, Game g = null, string name = null)
         {
             try
             {
-                // Only trust the saved certificate if it's the same console address; a new address gets trust-on-first-use again.
-                var samePlace = string.Equals(XboxPortal.Address(host), XboxPortal.Address(Settings.XboxHost ?? ""), StringComparison.OrdinalIgnoreCase);
-                using (var p = new XboxPortal(host, user, password, samePlace ? Settings.XboxCert : null))
+                // trust-on-first-use per address: a saved console's certificate is required again; a new address learns its own
+                var saved = Settings.XboxConsoles.FirstOrDefault(x => string.Equals(XboxPortal.Address(x.Str("host") ?? ""), XboxPortal.Address(host), StringComparison.OrdinalIgnoreCase));
+                var pinned = saved?.Str("cert") ?? (string.Equals(XboxPortal.Address(host), XboxPortal.Address(Settings.XboxHost ?? ""), StringComparison.OrdinalIgnoreCase) ? Settings.XboxCert : null);
+                using (var p = new XboxPortal(host, user, password, pinned))
                 {
                     var info = await p.Hello();
+                    RememberConsole();
                     Settings.XboxHost = host.Trim();
                     Settings.XboxUser = user;
                     Settings.XboxCert = p.Thumbprint;
+                    Settings.XboxName = string.IsNullOrWhiteSpace(name) ? info.Str("ComputerName") ?? saved?.Str("name") : name.Trim();
                     xboxPassword = password;
-                    Settings.XboxPass = remember ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), Entropy, DataProtectionScope.CurrentUser)) : null;
+                    Settings.XboxPass = remember ? Protect(password) : null;
+                    RememberConsole();
                     Settings.Save();
                     XboxProblem = null;
-                    Log.Write($"xbox: connected to {info.Str("ComputerName") ?? host}");
-                    if (g?.Entry.Xbox != null) XboxInstalled = await p.Find(g.Entry.Xbox.Identity);
+                    Log.Write($"xbox: connected to {XboxLabel}");
+                    g = g ?? XboxGame;
+                    if (g?.Entry.Xbox != null) { XboxInstalled = await p.Find(g.Entry.Xbox.Identity); XboxRunning = XboxInstalled != null && await p.IsRunning(XboxInstalled); }
                     XboxFire();
+                    StartXboxTimer();
                     return null;
                 }
             }
@@ -343,46 +478,109 @@ namespace ParasiteGames.Launcher.Core
             catch (Exception e) { Log.Error("xbox connect", e); return "Couldn't connect: " + e.Message; }
         }
 
-        /// <summary>Forgets the console completely (address, user, password, certificate).</summary>
-        public void ForgetXbox()
-        {
-            Settings.XboxHost = Settings.XboxUser = Settings.XboxPass = Settings.XboxCert = null;
-            xboxPassword = null;
-            XboxInstalled = null;
-            XboxProblem = null;
-            Settings.Save();
-            XboxFire();
-        }
-
-        /// <summary>The newest Xbox build, and what's on the console (when it's set up).</summary>
+        // ===================================================================================== what's out, what's on the Xbox
+        /// <summary>The newest Xbox build and every build, and what's on the console (when it's set up).</summary>
         public async Task RefreshXbox(Game g)
         {
+            g = g ?? XboxGame;
             if (g?.Entry.Xbox == null || XboxChecking) return;
             XboxChecking = true;
             XboxFire();
             try
             {
-                var r = await Api.Get($"/launcher/xbox/build?game={Uri.EscapeDataString(g.Key)}&link=0" + (Settings.Nightly && NightlyAllowed ? "&channel=nightly" : ""));
+                var key = Uri.EscapeDataString(g.Entry.BotKey);
+                var nightly = Settings.Nightly && NightlyAllowed ? "&channel=nightly" : "";
+                var r = await Api.Get($"/launcher/xbox/build?game={key}&link=0" + nightly);
                 XboxLatest = r.Ok ? XboxBuild.From(r.Data) : null;
-                // Don't poll the console while an install is uploading to it.
-                if (XboxSetUp && XboxJob == null)
+                var all = await Api.Get($"/launcher/xbox/builds?game={key}");
+                XboxBuilds = all.Ok ? all.Data.Arr("builds") : null;
+                // don't poll the console while a job is sending it a build
+                if (XboxSetUp && (XboxJob == null || XboxJobKind == "ahead"))
                     using (var p = Portal())
-                        try { XboxInstalled = await p.Find(g.Entry.Xbox.Identity); XboxProblem = null; }
+                        try
+                        {
+                            XboxInstalled = await p.Find(g.Entry.Xbox.Identity);
+                            XboxRunning = XboxInstalled != null && await p.IsRunning(XboxInstalled);
+                            XboxProblem = null;
+                        }
                         catch (LauncherException e) { XboxProblem = e.Message; }
+                if (Directory.Exists(XboxFolder(XboxLatest?.Version)) && XboxLatest != null && XboxReady == null && XboxFilesThere(XboxLatest)) XboxReady = XboxLatest.Version;
             }
             catch (Exception e) { Log.Error("xbox refresh", e); }
             finally { XboxChecking = false; XboxFire(); }
+            StartXboxTimer();
+            MaybeXboxAhead(g);
         }
 
-        /// <summary>Downloads the newest Xbox build and installs it on the console.</summary>
-        /// <returns>True if it's on the console afterwards. Problems become toasts and <see cref="XboxProblem"/>.</returns>
-        public async Task<bool> InstallOnXbox(Game g)
+        static string XboxFolder(string version) => version == null ? null : Path.Combine(Paths.Downloads, "xbox", version);
+
+        /// <summary>All of a build's files are already downloaded (with the right sizes).</summary>
+        static bool XboxFilesThere(XboxBuild b)
         {
-            var x = g.Entry.Xbox;
-            if (x == null || XboxJob != null || !XboxSetUp) return false;
+            var f = XboxFolder(b.Version);
+            return b.Files.Count > 0 && b.Files.All(x => File.Exists(Path.Combine(f, x.Name)) && new FileInfo(Path.Combine(f, x.Name)).Length == x.Size);
+        }
+
+        /// <summary>Downloads a build's packages (main first), each checked; kept in Downloads\xbox\VERSION. Older folders are
+        /// swept, except the newest build's and the one wanted.</summary>
+        async Task<List<string>> DownloadXbox(Game g, string version, IProgress<Progress> progress, CancellationToken ct)
+        {
+            string Query(string v) => $"/launcher/xbox/build?game={Uri.EscapeDataString(g.Entry.BotKey)}" + (Settings.Nightly && NightlyAllowed ? "&channel=nightly" : "")
+                                      + (v != null ? "&version=" + Uri.EscapeDataString(v) : "");
+            var r = await Api.Get(Query(version));
+            if (!r.Ok) throw new LauncherException(r.Message);
+            var b = XboxBuild.From(r.Data);
+            if (version == null) XboxLatest = b;
+            var folder = XboxFolder(b.Version);
+            var keep = new[] { folder, XboxFolder(XboxLatest?.Version) };
+            var root = Path.GetDirectoryName(folder);
+            foreach (var old in Directory.Exists(root) ? Directory.GetDirectories(root) : new string[0])
+                if (!keep.Any(k => string.Equals(k, old, StringComparison.OrdinalIgnoreCase))) try { Directory.Delete(old, true); } catch (Exception) { }
+            var files = new List<string>();
+            long before = 0, all = b.Size;
+            foreach (var f in b.Files)
+            {
+                var offset = before;
+                // each file's progress, re-scaled into one bar across all of them (checking keeps its own label)
+                var each = new Progress<Progress>(p => progress?.Report(new Progress
+                {
+                    Stage = p.Stage == "verify" ? "verify" : "download", Done = offset + p.Done * f.Size / Math.Max(1, p.Total), Total = all, BytesPerSecond = p.BytesPerSecond,
+                }));
+                var bi = new BuildInfo { Version = b.Version, File = f.Name, Url = f.Url, Sha256 = f.Sha256, Size = f.Size };
+                files.Add(await PcGames.Download(bi, async () =>
+                {   // a link ran out mid-download: ask for fresh ones
+                    var rr = await Api.Get(Query(b.Version));
+                    if (rr.Error == "not_tester" || rr.Error == "not_member") throw new LauncherException("Your tester access has ended, so the download stopped.");
+                    var nf = rr.Ok ? XboxBuild.From(rr.Data).Files.FirstOrDefault(z => z.Name == f.Name) : null;
+                    return nf == null ? null : new BuildInfo { Version = b.Version, File = nf.Name, Url = nf.Url, Sha256 = nf.Sha256, Size = nf.Size };
+                }, each, ct, folder));
+                before += f.Size;
+            }
+            return files;
+        }
+
+        /// <summary>Puts a build on the current Xbox: the newest one, or (version) any other. An older build than the one on
+        /// the Xbox means removing the game first, which deletes its saves there, so it asks. quiet: the automatic update.</summary>
+        /// <returns>True if it's on the console afterwards. Problems become toasts and <see cref="XboxProblem"/>.</returns>
+        public async Task<bool> InstallOnXbox(Game g, string version = null, bool quiet = false)
+        {
+            g = g ?? XboxGame;
+            var x = g?.Entry.Xbox;
+            if (x == null || !XboxSetUp) return false;
+            if (XboxJob != null)
+            {
+                if (XboxJobKind != "ahead") return false;
+                XboxJob.Cancel();   // (a download ahead gives way: what it fetched is kept)
+                while (XboxJob != null) await Task.Delay(100);
+            }
             await CheckMe();   // testers only, checked live like every other test-build download
             if (g.Entry.TestersOnly && Access() != AccessLevel.Tester) { Toast(Online ? $"{g.Name}'s test builds are for testers only." : "Can't reach ParasiteGames right now."); return false; }
+            var older = version != null && XboxInstalled != null && PcGames.CompareVersions(version, XboxInstalled.Version) < 0;
+            if (older && !quiet && !AskYesNo($"Putting {version} back on your Xbox means removing {XboxInstalled.Version} first, and that deletes {g.Name}'s saves on the Xbox. Go ahead?"))
+                return false;
             XboxJob = new CancellationTokenSource();
+            XboxJobKind = "install";
+            XboxJobVersion = version ?? XboxLatest?.Version;
             var ct = XboxJob.Token;
             XboxProblem = null;
             XboxProgress = new Progress { Stage = "download" };
@@ -390,84 +588,253 @@ namespace ParasiteGames.Launcher.Core
             var progress = new Progress<Progress>(p => { XboxProgress = p; XboxFire(); });
             try
             {
-                // The first request asks for signed links; Query() is reused to get fresh links if one expires mid-download.
-                string Query() => $"/launcher/xbox/build?game={Uri.EscapeDataString(g.Key)}" + (Settings.Nightly && NightlyAllowed ? "&channel=nightly" : "");
-                var r = await Api.Get(Query());
-                if (!r.Ok) throw new LauncherException(r.Message);
-                var b = XboxBuild.From(r.Data);
-                XboxLatest = b;
-                // the packages, one after another (the main one first), each checked; kept until the next build
-                // Own folder per version under Downloads\xbox, so a finished download survives a retry and old versions are swept below.
-                var folder = Path.Combine(Paths.Downloads, "xbox", b.Version);
-                foreach (var old in Directory.Exists(Path.GetDirectoryName(folder)) ? Directory.GetDirectories(Path.GetDirectoryName(folder)) : new string[0])
-                    if (!string.Equals(old, folder, StringComparison.OrdinalIgnoreCase)) try { Directory.Delete(old, true); } catch (Exception) { }
-                var files = new List<string>();
-                long before = 0, all = b.Size;
-                foreach (var f in b.Files)
-                {
-                    var offset = before;
-                    // Re-scale each file's progress into one bar across all files (verify steps keep their own label).
-                    var each = new Progress<Progress>(p => ((IProgress<Progress>)progress).Report(new Progress
-                    {
-                        Stage = p.Stage == "verify" ? "verify" : "download", Done = offset + p.Done * f.Size / Math.Max(1, p.Total), Total = all, BytesPerSecond = p.BytesPerSecond,
-                    }));
-                    var bi = new BuildInfo { Version = b.Version, File = f.Name, Url = f.Url, Sha256 = f.Sha256, Size = f.Size };
-                    files.Add(await PcGames.Download(bi, async () =>
-                    {
-                        var rr = await Api.Get(Query() + "&version=" + Uri.EscapeDataString(b.Version));
-                        if (rr.Error == "not_tester" || rr.Error == "not_member") throw new LauncherException("Your tester access has ended, so the download stopped.");
-                        var nb = rr.Ok ? XboxBuild.From(rr.Data) : null;
-                        var nf = nb?.Files.FirstOrDefault(z => z.Name == f.Name);
-                        return nf == null ? null : new BuildInfo { Version = b.Version, File = nf.Name, Url = nf.Url, Sha256 = nf.Sha256, Size = nf.Size };
-                    }, each, ct, folder));
-                    before += f.Size;
-                }
-                // to the console
+                var files = await DownloadXbox(g, version, progress, ct);
                 using (var p = Portal())
                 {
+                    if (older)
+                    {
+                        XboxProgress = new Progress { Stage = "remove" };
+                        XboxFire();
+                        await p.Uninstall(XboxInstalled, ct);
+                    }
                     await p.Install(files, progress, ct);
                     XboxInstalled = await p.Find(x.Identity);
                 }
                 if (XboxInstalled == null) throw new LauncherException("The Xbox said it was done, but the game isn't in its list of apps. Look in Dev Home.");
-                Toast($"{g.Name} {XboxInstalled.Version} is on your Xbox. First time? In Dev Home, set its App type to Game.");
-                Notify($"{g.Name} is on your Xbox", $"Version {XboxInstalled.Version}. Start it from Dev Home or from here.", "game:" + g.Key, "xbox");
-                Sound.Play("done");
-                Log.Write($"xbox: installed {g.Key} {XboxInstalled.Version}");
+                XboxReady = null;
+                if (!quiet) Toast($"{g.Name} {XboxInstalled.Version} is on {XboxLabel}.");
+                Notify($"{g.Name} {XboxInstalled.Version} is on your Xbox", (quiet ? "Updated by itself. " : "") + "Start it from here or from Dev Home. First time? In Dev Home, set its App type to Game.", "game:" + g.Key, "xbox");
+                if (!quiet) Sound.Play("done");
+                Log.Write($"xbox: installed {g.Key} {XboxInstalled.Version} on {XboxLabel}" + (quiet ? " (by itself)" : ""));
                 return true;
             }
-            catch (OperationCanceledException) { XboxProblem = null; Toast("Stopped. Press Install on Xbox again to carry on where it stopped."); return false; }
-            catch (LauncherException e) { XboxProblem = e.Message; Toast(e.Message); return false; }
-            catch (Exception e) { Log.Error("xbox install", e); XboxProblem = "Something went wrong: " + e.Message; Toast(XboxProblem); return false; }
+            catch (OperationCanceledException) { XboxProblem = null; if (!quiet) Toast("Stopped. Install again to carry on where it stopped."); return false; }
+            catch (LauncherException e) { XboxProblem = e.Message; if (!quiet) Toast(e.Message); return false; }
+            catch (Exception e) { Log.Error("xbox install", e); XboxProblem = "Something went wrong: " + e.Message; if (!quiet) Toast(XboxProblem); return false; }
             finally
             {
                 XboxJob?.Dispose();
-                XboxJob = null;
+                XboxJob = null; XboxJobKind = XboxJobVersion = null;
                 XboxProgress = null;
                 XboxFire();
             }
         }
 
-        /// <summary>Cancels the Xbox install in progress.</summary>
+        /// <summary>Downloads a new Xbox build ahead (Settings: on by default), so installing it is just sending it to the Xbox.
+        /// Only for an Xbox that has the game, when a newer build is out and nothing else is going on.</summary>
+        void MaybeXboxAhead(Game g)
+        {
+            if (!Settings.XboxAhead || SelfTest && !XboxAheadInTest || g == null || XboxJob != null || !XboxNewer || !HasAccess(g)) return;
+            if (XboxReady == XboxLatest.Version || XboxFilesThere(XboxLatest)) { XboxReady = XboxLatest.Version; XboxFire(); _ = MaybeXboxAutoUpdate(g); return; }
+            XboxJob = new CancellationTokenSource();
+            XboxJobKind = "ahead";
+            XboxJobVersion = XboxLatest.Version;
+            var ct = XboxJob.Token;
+            XboxProgress = new Progress { Stage = "download" };
+            XboxFire();
+            var progress = new Progress<Progress>(p => { XboxProgress = p; XboxFire(); });
+            Task.Run(async () => await DownloadXbox(g, XboxLatest.Version, progress, ct), ct).ContinueWith(t =>
+            {
+                XboxJob?.Dispose();
+                XboxJob = null; XboxJobKind = XboxJobVersion = null;
+                XboxProgress = null;
+                if (t.Status == TaskStatus.RanToCompletion)
+                {
+                    XboxReady = XboxLatest?.Version;
+                    Log.Write($"xbox: {XboxReady} downloaded ahead");
+                    if (!Settings.XboxAutoUpdate) Notify($"{g.Name} {XboxReady} is ready for your Xbox", "Downloaded: installing it is just sending it to the Xbox.", "game:" + g.Key, "xbox");
+                    _ = MaybeXboxAutoUpdate(g);
+                }
+                else if (t.Exception != null) Log.Error("xbox ahead", t.Exception.InnerException ?? t.Exception);
+                XboxFire();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        /// <summary>The self-test allows the download ahead (players' launchers always may; the self-test checks it once).</summary>
+        public bool XboxAheadInTest;
+
+        /// <summary>Settings > Update my Xbox by itself: a newer build goes on when the Xbox is reachable and the game isn't running.</summary>
+        async Task MaybeXboxAutoUpdate(Game g)
+        {
+            if (!Settings.XboxAutoUpdate || g == null || XboxJob != null || !XboxNewer || XboxRunning || !XboxSetUp || XboxProblem != null) return;
+            Log.Write("xbox: updating by itself");
+            await InstallOnXbox(g, null, quiet: true);
+        }
+
+        /// <summary>Cancels the Xbox job in progress.</summary>
         public void StopXbox() => XboxJob?.Cancel();
 
-        /// <summary>Starts the installed game on the console.</summary>
-        public async Task<bool> StartOnXbox(Game g)
+        // ===================================================================================== on the console
+        /// <summary>Does something to the installed game on the console, with errors as toasts.</summary>
+        async Task<bool> OnXbox(Game g, string doing, Func<XboxPortal, XboxApp, Task> act)
         {
-            if (g.Entry.Xbox == null || !XboxSetUp) return false;
+            g = g ?? XboxGame;
+            if (g?.Entry.Xbox == null || !XboxSetUp) return false;
             try
             {
                 using (var p = Portal())
                 {
-                    var app = await p.Find(g.Entry.Xbox.Identity) ?? throw new LauncherException($"{g.Name} isn't on the Xbox yet.");
-                    await p.Launch(app);
-                    XboxInstalled = app;
+                    var app = await p.Find(g.Entry.Xbox.Identity) ?? throw new LauncherException($"{g.Name} isn't on {XboxLabel} yet.");
+                    await act(p, app);
+                    XboxInstalled = await p.Find(g.Entry.Xbox.Identity);
+                    XboxRunning = XboxInstalled != null && await p.IsRunning(XboxInstalled);
                 }
-                Toast($"{g.Name} is starting on your Xbox.");
                 return true;
             }
             catch (LauncherException e) { Toast(e.Message); return false; }
-            catch (Exception e) { Log.Error("xbox start", e); Toast("Couldn't start it: " + e.Message); return false; }
+            catch (Exception e) { Log.Error("xbox " + doing, e); Toast($"Couldn't {doing}: " + e.Message); return false; }
             finally { XboxFire(); }
         }
+
+        /// <summary>Starts the installed game on the console.</summary>
+        public async Task<bool> StartOnXbox(Game g)
+        {
+            var ok = await OnXbox(g, "start it", (p, app) => p.Launch(app));
+            if (ok) { Toast($"{(g ?? XboxGame).Name} is starting on {XboxLabel}."); XboxRunning = true; NoteXboxPlay(true); XboxFire(); }
+            return ok;
+        }
+
+        /// <summary>Stops the game on the console.</summary>
+        public async Task<bool> StopOnXbox(Game g)
+        {
+            var ok = await OnXbox(g, "stop it", (p, app) => p.Stop(app));
+            if (ok) { Toast($"Stopped on {XboxLabel}."); XboxRunning = false; NoteXboxPlay(false); XboxFire(); }
+            return ok;
+        }
+
+        /// <summary>Stops the game on the console, then starts it again.</summary>
+        public async Task<bool> RestartOnXbox(Game g)
+        {
+            var ok = await OnXbox(g, "restart it", async (p, app) => { await p.Stop(app); await Task.Delay(2500); await p.Launch(app); });
+            if (ok) Toast($"Restarting on {XboxLabel}.");
+            return ok;
+        }
+
+        /// <summary>Removes the game from the console (asks first: its saves on the Xbox go with it).</summary>
+        public async Task<bool> UninstallFromXbox(Game g)
+        {
+            g = g ?? XboxGame;
+            if (!AskYesNo($"Remove {g.Name} from {XboxLabel}? Its saves on the Xbox are deleted with it.")) return false;
+            var ok = await OnXbox(g, "remove it", (p, app) => p.Uninstall(app));
+            if (ok) { XboxInstalled = null; XboxRunning = false; Toast($"{g.Name} is off {XboxLabel}."); XboxFire(); }
+            return ok;
+        }
+
+        /// <summary>A picture of what's on the Xbox's screen now, for a bug report. Null (with a toast) if it can't.</summary>
+        public async Task<BugPicture> XboxScreenshot()
+        {
+            if (!XboxSetUp) { Toast("Set up your Xbox first (Blackthorn's Xbox test build)."); return null; }
+            try
+            {
+                using (var p = Portal())
+                {
+                    var bytes = await p.Screenshot();
+                    using (var ms = new MemoryStream(bytes))
+                        return BugPictures.From(System.Windows.Media.Imaging.BitmapFrame.Create(ms, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad));
+                }
+            }
+            catch (LauncherException e) { Toast(e.Message); return null; }
+            catch (Exception e) { Log.Error("xbox screenshot", e); Toast("Couldn't get a picture from the Xbox: " + e.Message); return null; }
+        }
+
+        /// <summary>The game's log from the Xbox (names taken out, as on PC), or null.</summary>
+        public async Task<string> XboxLog(Game g)
+        {
+            g = g ?? XboxGame;
+            if (g?.Entry.Xbox == null || !XboxSetUp) return null;
+            try
+            {
+                using (var p = Portal())
+                {
+                    var app = await p.Find(g.Entry.Xbox.Identity);
+                    return app == null ? null : PlaySession.Scrub(await p.GameLog(app));
+                }
+            }
+            catch (Exception e) { Log.Write("xbox log: " + e.Message); return null; }
+        }
+
+        // ===================================================================================== every minute: playing on the Xbox
+        /// <summary>Looks once a minute (while the launcher runs) whether the game is running on the Xbox, for tester playtime and
+        /// the feedback form after a long session; every 10 minutes it also refreshes the builds (and may update by itself).</summary>
+        void StartXboxTimer()
+        {
+            if (xboxTimer != null || SelfTest || !XboxSetUp) return;
+            xboxTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            xboxTimer.Tick += async (s, e) => await XboxPoll();
+            xboxTimer.Start();
+        }
+
+        /// <summary>One look at the Xbox (see <see cref="StartXboxTimer"/>). Public for the self-test.</summary>
+        public async Task XboxPoll()
+        {
+            var g = XboxGame;
+            if (g == null || !XboxSetUp || XboxJob != null && XboxJobKind != "ahead") return;
+            if (DateTime.Now >= xboxNextRefresh) { xboxNextRefresh = DateTime.Now.AddMinutes(10); await RefreshXbox(g); await MaybeXboxAutoUpdate(g); }
+            if (XboxInstalled == null) { NoteXboxPlay(false); return; }
+            try
+            {
+                using (var p = Portal())
+                    XboxRunning = await p.IsRunning(XboxInstalled);
+            }
+            catch (Exception) { XboxRunning = false; }   // (the Xbox is off or asleep: a session ends)
+            NoteXboxPlay(XboxRunning);
+            XboxFire();
+        }
+
+        /// <summary>A play session on the Xbox starts or ends. An ended one counts in tester playtime (as "VERSION-Xbox") and,
+        /// after a long one, brings up that build's feedback form.</summary>
+        void NoteXboxPlay(bool running)
+        {
+            if (running && xboxPlayStart == null) { xboxPlayStart = DateTime.Now; xboxPlayVersion = XboxInstalled?.Version; Log.Write($"xbox: playing {xboxPlayVersion}"); return; }
+            if (running || xboxPlayStart == null) return;
+            var minutes = (int)Math.Round((DateTime.Now - xboxPlayStart.Value).TotalMinutes);
+            var version = xboxPlayVersion;
+            xboxPlayStart = null;
+            Log.Write($"xbox: session ended, {minutes} min of {version}");
+            if (version == null || minutes < 1) return;
+            _ = SendPlaytime(version + "-Xbox", minutes);
+            if (Settings.AskFeedback && minutes >= FeedbackAfterMinutes) _ = OfferFeedback(XboxGame, version + "-Xbox");
+        }
+
+        // ===================================================================================== the Xbox edition's button and status
+        /// <summary>The page asks for the setup guide (the Xbox edition's SET UP YOUR XBOX button).</summary>
+        public event Action<Game> XboxSetUpWanted;
+
+        /// <summary>The Xbox edition's big button: set up, a job running, install, update, play, or check again.</summary>
+        GameAction XboxActionFor(Game g)
+        {
+            if (!XboxSetUp) return new GameAction { Kind = ActionKind.XboxSetUp, Label = "SET UP YOUR XBOX", Icon = "" };
+            if (XboxJob != null && XboxJobKind == "install")
+                return new GameAction { Kind = ActionKind.Busy, Label = "CANCEL", Icon = "", Enabled = XboxProgress?.Stage != "xbox" && XboxProgress?.Stage != "remove" };
+            if (XboxProblem != null && XboxInstalled == null) return new GameAction { Kind = ActionKind.XboxCheck, Label = "CHECK YOUR XBOX", Icon = "" };
+            if (XboxInstalled == null)
+                return new GameAction { Kind = ActionKind.Install, Label = "INSTALL ON XBOX", Icon = "", Enabled = XboxLatest != null && Online && XboxJob == null || XboxJobKind == "ahead" };
+            if (XboxNewer) return new GameAction { Kind = ActionKind.Update, Label = "UPDATE ON XBOX", Icon = "", Enabled = Online };
+            if (XboxRunning) return new GameAction { Kind = ActionKind.Running, Label = "PLAYING ON XBOX", Icon = "", Enabled = false };
+            return new GameAction { Kind = ActionKind.Play, Label = "PLAY ON XBOX", Icon = "" };
+        }
+
+        /// <summary>The Xbox edition's line in the library and on cards.</summary>
+        string XboxStatus(Game g, out bool alert)
+        {
+            alert = false;
+            if (!HasAccess(g)) return "Testers only";
+            if (!XboxSetUp) return "Set up your Xbox";
+            if (XboxJob != null)
+            {
+                alert = XboxJobKind == "install";
+                return XboxJobKind == "ahead" ? $"Downloading {XboxJobVersion} ahead…" : XboxProgress?.Stage == "upload" || XboxProgress?.Stage == "xbox" ? "Installing on your Xbox…" : "Downloading…";
+            }
+            if (XboxRunning) return $"Playing on {XboxLabel}";
+            if (XboxInstalled == null) return XboxProblem != null ? "Can't reach your Xbox" : XboxLatest != null ? $"Ready to install · {PcGames.Size(XboxLatest.Size)}" : "Not on your Xbox";
+            if (XboxNewer) { alert = true; return XboxReady == XboxLatest.Version ? $"Update {XboxLatest.Version} ready" : $"Update {XboxLatest.Version}"; }
+            return $"On {XboxLabel} · {XboxInstalled.Version}";
+        }
+
+        /// <summary>The self-test asks for the automatic update now (players' launchers do it from the timer and after a download ahead).</summary>
+        public Task XboxAutoUpdateNow() => MaybeXboxAutoUpdate(XboxGame);
+
+        /// <summary>The self-test pretends a session of this many minutes started (to check playtime and feedback).</summary>
+        public void PretendXboxSession(int minutesAgo) { xboxPlayStart = DateTime.Now.AddMinutes(-minutesAgo); xboxPlayVersion = XboxInstalled?.Version; }
     }
 }

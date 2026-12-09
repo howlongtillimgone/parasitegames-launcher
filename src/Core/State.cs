@@ -21,7 +21,7 @@ namespace ParasiteGames.Launcher.Core
     public enum AccessLevel { SignedOut, Unknown, NotMember, NotTester, Tester, TesterOffline }
 
     /// <summary>What a game's big button does.</summary>
-    public enum ActionKind { Play, Install, Update, SignIn, Join, Apply, Offline, Busy, Running, None }
+    public enum ActionKind { Play, Install, Update, SignIn, Join, Apply, Offline, Busy, Running, None, XboxSetUp, XboxCheck }
 
     /// <summary>A game as the pages show it: its entry, Roblox's details, its pictures.</summary>
     public class Game
@@ -186,6 +186,8 @@ namespace ParasiteGames.Launcher.Core
         /// pictures aren't thrown away on every catalog refresh.</summary>
         void BuildGames(List<GameEntry> entries)
         {
+            // An Xbox edition right after each PC game that has Xbox test builds (1.7)
+            entries = entries.SelectMany(e => e.IsPc && e.Xbox != null ? new[] { e, GameEntry.XboxEdition(e) } : new[] { e }).ToList();
             var old = Games.ToDictionary(g => g.Key);
             Games = entries.Select(e =>
             {
@@ -194,8 +196,8 @@ namespace ParasiteGames.Launcher.Core
                 if (e.IsRoblox && roblox.TryGetValue(e.Universe, out var rg)) g.Roblox = rg;
                 if (g.Icon == null && g.Roblox?.IconUrl != null) g.Icon = Images.CachedOnly(g.Roblox.IconUrl, 160);
                 if (g.Hero == null && g.Roblox?.Thumbnails.Count > 0) g.Hero = Images.CachedOnly(g.Roblox.Thumbnails[0]);
-                g.Icon = g.Icon ?? Bundled("icon_" + e.Key + ".png", "icon_default.png");
-                g.Hero = g.Hero ?? Bundled("hero_" + e.Key + ".jpg", "hero_default.jpg");
+                g.Icon = g.Icon ?? Bundled("icon_" + e.BotKey + ".png", "icon_default.png");
+                g.Hero = g.Hero ?? Bundled("hero_" + e.BotKey + ".jpg", "hero_default.jpg");
                 BuildGallery(g);
                 return g;
             }).ToList();
@@ -229,7 +231,7 @@ namespace ParasiteGames.Launcher.Core
             {
                 var m = g.Entry.Gallery[i];
                 // A full https address is used as it is; otherwise the picture lives in the private repo and the bot serves it.
-                var url = m.Url != null && m.Url.StartsWith("https://") ? m.Url : $"{Api.Base}/launcher/media?game={Uri.EscapeDataString(g.Key)}&i={i}";
+                var url = m.Url != null && m.Url.StartsWith("https://") ? m.Url : $"{Api.Base}/launcher/media?game={Uri.EscapeDataString(g.Entry.BotKey)}&i={i}";
                 list.Add(new GalleryItem { Thumb = url, Full = url, Caption = m.Caption, NeedsSession = g.Entry.TestersOnly });
             }
             foreach (var t in g.Entry.Trailers) list.Insert(0, new GalleryItem { Caption = t.Title, Link = t.Url, Thumb = t.Caption });
@@ -429,6 +431,7 @@ namespace ParasiteGames.Launcher.Core
                     default: return new GameAction { Kind = ActionKind.Offline, Label = "CAN'T CHECK ACCESS", Enabled = false };
                 }
             }
+            if (e.IsXbox) return XboxActionFor(g);
             var inst = PcGames.Detect(e.Install);
             Builds.TryGetValue(g.Key, out var b);
             if (JobGame == g.Key) return new GameAction { Kind = ActionKind.Busy, Label = "CANCEL", Icon = "", Enabled = JobProgress?.Stage != "install" };
@@ -445,6 +448,12 @@ namespace ParasiteGames.Launcher.Core
             var a = ActionFor(g);
             switch (a.Kind)
             {
+                case ActionKind.Play when g.Entry.IsXbox: await StartOnXbox(g); break;
+                case ActionKind.Install when g.Entry.IsXbox:
+                case ActionKind.Update when g.Entry.IsXbox: await InstallOnXbox(g); break;
+                case ActionKind.Busy when g.Entry.IsXbox: StopXbox(); break;
+                case ActionKind.XboxSetUp: XboxSetUpWanted?.Invoke(g); break;
+                case ActionKind.XboxCheck: await RefreshXbox(g); if (XboxProblem != null) Toast(XboxProblem); break;
                 case ActionKind.Play:
                     if (g.Entry.IsRoblox)
                     {
@@ -472,6 +481,7 @@ namespace ParasiteGames.Launcher.Core
                 var p = g.Roblox?.Playing ?? 0;
                 return p > 0 ? $"{p:N0} playing now" : "On Roblox";
             }
+            if (e.IsXbox) return XboxStatus(g, out alert);
             if (JobGame == g.Key) { alert = true; return JobProgress?.Stage == "install" ? "Installing…" : "Downloading…"; }
             if (Running != null && RunningGame == g.Key) return "Playing now";
             if (!HasAccess(g)) return "Testers only";

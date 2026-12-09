@@ -70,6 +70,12 @@ namespace ParasiteGames.Launcher.Core
         public bool BackgroundDownloads = true;
         /// <summary>The Dev Mode Xbox (its Device Portal), and its certificate as first seen</summary>
         public string XboxHost, XboxUser, XboxCert;
+        /// <summary>1.7: the current Xbox's name ("Living room"), and every Xbox set up on this PC (the current one too):
+        /// each {"name", "host", "user", "cert", "pass"}, the password DPAPI-encrypted as XboxPass is.</summary>
+        public string XboxName;
+        public List<Dictionary<string, object>> XboxConsoles = new List<Dictionary<string, object>>();
+        /// <summary>1.7: download a new Xbox build as soon as it's out (default on), and install it on the Xbox by itself (off).</summary>
+        public bool XboxAhead = true, XboxAutoUpdate;
         /// <summary>Its password, encrypted for this Windows user (only when they chose to remember it)</summary>
         public string XboxPass;
         /// <summary>Updates download only what changed (a release's file list), when they can</summary>
@@ -158,6 +164,7 @@ namespace ParasiteGames.Launcher.Core
                 s.BackgroundDownloads = d.Bool("background_downloads", true);
             s.SmallerUpdates = d.Bool("smaller_updates", true);
             s.XboxHost = d.Str("xbox_host"); s.XboxUser = d.Str("xbox_user"); s.XboxCert = d.Str("xbox_cert"); s.XboxPass = d.Str("xbox_pass");
+            s.XboxName = d.Str("xbox_name"); s.XboxConsoles = d.Arr("xbox_consoles"); s.XboxAhead = d.Bool("xbox_ahead", true); s.XboxAutoUpdate = d.Bool("xbox_auto_update");
                 s.Nightly = d.Bool("nightly");
                 s.DiscordStatus = d.Bool("discord_status", true);
                 s.AskFeedback = d.Bool("ask_feedback", true);
@@ -197,7 +204,7 @@ namespace ParasiteGames.Launcher.Core
                     ["session"] = tokenBlob, ["skipped_launcher"] = SkippedLauncherVersion,
                     ["close_to_tray"] = CloseToTray, ["start_minimised"] = StartMinimised, ["reduce_motion"] = ReduceMotion,
                     ["notifications"] = Notifications, ["games_folder"] = GamesFolder, ["speed_limit_kb"] = SpeedLimitKB,
-                    ["last_news"] = LastNewsSeen, ["background_downloads"] = BackgroundDownloads, ["smaller_updates"] = SmallerUpdates, ["xbox_host"] = XboxHost, ["xbox_user"] = XboxUser, ["xbox_cert"] = XboxCert, ["xbox_pass"] = XboxPass, ["nightly"] = Nightly,
+                    ["last_news"] = LastNewsSeen, ["background_downloads"] = BackgroundDownloads, ["smaller_updates"] = SmallerUpdates, ["xbox_host"] = XboxHost, ["xbox_user"] = XboxUser, ["xbox_cert"] = XboxCert, ["xbox_pass"] = XboxPass, ["xbox_name"] = XboxName, ["xbox_consoles"] = XboxConsoles, ["xbox_ahead"] = XboxAhead, ["xbox_auto_update"] = XboxAutoUpdate, ["nightly"] = Nightly,
                     ["discord_status"] = DiscordStatus, ["ask_feedback"] = AskFeedback, ["pending_playtime"] = PendingPlaytime,
                     ["music_volume"] = MusicVolume, ["ui_sounds"] = UiSounds, ["muted"] = Muted, ["editions"] = Editions, ["tickets"] = Tickets,
                     ["alert_boss"] = AlertBoss, ["alert_events"] = AlertEvents, ["alert_codes"] = AlertCodes, ["seen_codes"] = SeenCodes, ["codes_primed"] = CodesPrimed, ["quiet_hours"] = QuietHours, ["quiet_from"] = QuietFrom, ["quiet_to"] = QuietTo,

@@ -125,11 +125,12 @@ namespace ParasiteGames.Launcher.Core
             var body = new Dictionary<string, object>
             {
                 ["game"] = d.Game.Entry.Family, ["title"] = d.Title ?? "", ["what"] = d.What ?? "", ["steps"] = d.Steps ?? "", ["where"] = d.Where ?? "",
-                ["version"] = d.Version ?? "", ["platform"] = d.Platform ?? (d.Game.Entry.IsRoblox ? "Roblox" : "PC"),
+                ["version"] = d.Version ?? "", ["platform"] = d.Platform ?? (d.Game.Entry.IsRoblox ? "Roblox" : d.Game.Entry.IsXbox ? "Xbox" : "PC"),
                 ["pictures"] = d.Pictures.Select((p, i) => new Dictionary<string, object> { ["name"] = $"bug_{i + 1}.jpg", ["data"] = Convert.ToBase64String(p.Jpeg) }).ToList(),
             };
-            if (!d.Game.Entry.IsRoblox) body["pc"] = PlaySession.PcInfo();
-            if (d.WithLog && !d.Game.Entry.IsRoblox) body["log"] = PlaySession.LastLog() ?? "";
+            if (d.Game.Entry.IsPc) body["pc"] = PlaySession.PcInfo();
+            if (d.WithLog && d.Game.Entry.IsPc) body["log"] = PlaySession.LastLog() ?? "";
+            if (d.WithLog && d.Game.Entry.IsXbox) body["log"] = await XboxLog(d.Game) ?? "";   // (from the console, if it hands it over)
             var r = await Api.PostLong("/launcher/bug", body);
             if (r.Ok)
             {

@@ -56,6 +56,7 @@ with `/signout`.
 | `GET /launcher/files?game=&version=` | testers only: the build's file list for smaller updates ([UPDATES.md](UPDATES.md)) |
 | `GET /launcher/files/pack?game=&tag=` | testers only: a fresh signed link to a release's pack |
 | `GET /launcher/xbox/build?game=` | testers only: the newest Xbox build's packages ([XBOX.md](XBOX.md)) |
+| `GET /launcher/xbox/builds?game=` | testers only: every Xbox build, newest first, for putting an older one back (1.7) |
 | `POST /launcher/ticket` | testers only: a launch pass for a test build on this PC |
 | `GET /launcher/update` | the newest launcher version (public), for the launcher updating itself |
 | `GET /launcher/download` | a redirect to the newest launcher installer (the website's download button) |

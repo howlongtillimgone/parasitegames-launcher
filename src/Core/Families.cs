@@ -21,6 +21,8 @@ namespace ParasiteGames.Launcher.Core
         public bool HasRoblox => Editions.Any(g => g.Entry.IsRoblox);
         /// <summary>At least one edition is a Windows build the launcher installs.</summary>
         public bool HasPc => Editions.Any(g => g.Entry.IsPc);
+        /// <summary>An Xbox edition (1.7).</summary>
+        public bool HasXbox => Editions.Any(g => g.Entry.IsXbox);
     }
 
     public partial class LauncherState
@@ -56,7 +58,8 @@ namespace ParasiteGames.Launcher.Core
             if (f == null || f.Editions.Count == 0) return null;
             if (!f.Many) return f.Editions[0];
             // Something already happening wins, so a card never hides a download or a running game behind another edition.
-            var busy = f.Editions.FirstOrDefault(g => g.Key == JobGame || (Running != null && g.Key == RunningGame) || ActionFor(g).Kind == ActionKind.Update);
+            var busy = f.Editions.FirstOrDefault(g => g.Key == JobGame || (Running != null && g.Key == RunningGame) || ActionFor(g).Kind == ActionKind.Update
+                                                      || g.Entry.IsXbox && (XboxJobKind == "install" || XboxRunning));
             if (busy != null) return busy;
             // The last pick is stored by family key in settings (see ChooseEdition).
             if (Settings.Editions.Str(f.Key) is string last && f.Editions.FirstOrDefault(g => g.Key == last) is Game picked) return picked;

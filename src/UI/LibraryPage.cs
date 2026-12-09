@@ -31,7 +31,7 @@ namespace ParasiteGames.Launcher.UI
             var pills = Ui.Row(0, Pill("all", "All"), Pill("roblox", "Roblox"), Pill("pc", "Windows"), Pill("installed", "Installed"));
             pills.VerticalAlignment = VerticalAlignment.Bottom;
             var list = S.Families.Where(f => filter == "all" || (filter == "roblox" && f.HasRoblox) || (filter == "pc" && f.HasPc)
-                                             || (filter == "installed" && f.Editions.Any(g => g.Entry.IsPc && PcGames.Detect(g.Entry.Install) != null))).ToList();
+                                             || (filter == "installed" && f.Editions.Any(g => g.Entry.IsPc && PcGames.Detect(g.Entry.Install) != null || g.Entry.IsXbox && S.XboxInstalled != null))).ToList();
             // Header on top (docked), the cards fill the rest in a scrolling wrap panel.
             var root = new DockPanel();
             var head = Header("Library", $"{S.Families.Count} game{(S.Families.Count == 1 ? "" : "s")} from ParasiteGames", pills);

@@ -180,7 +180,7 @@ namespace ParasiteGames.Launcher
         void UpdateJumpListIfChanged()
         {
             if (selfTest) return;
-            var sig = string.Join(",", State.Games.Select(g => g.Key + (g.Entry.IsPc && PcGames.Detect(g.Entry.Install) != null ? "+" : "") + (State.HasAccess(g) ? "a" : ""))) + "|" + (State.Api.Token != null);
+            var sig = string.Join(",", State.Games.Select(g => g.Key + (g.Entry.IsPc && PcGames.Detect(g.Entry.Install) != null || g.Entry.IsXbox && State.XboxInstalled != null ? "+" : "") + (State.HasAccess(g) ? "a" : ""))) + "|" + (State.Api.Token != null);
             if (sig == jumpSig) return;
             jumpSig = sig;
             Shortcuts.UpdateJumpList(State);

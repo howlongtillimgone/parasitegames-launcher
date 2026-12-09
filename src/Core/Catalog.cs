@@ -50,6 +50,23 @@ namespace ParasiteGames.Launcher.Core
         public bool IsRoblox => Type == "roblox";
         /// <summary>A Windows build the launcher downloads and installs.</summary>
         public bool IsPc => Type == "pc";
+        /// <summary>An Xbox test build (1.7), installed on the tester's own Dev Mode Xbox. Made by the launcher from a PC
+        /// entry's "xbox" details (<see cref="XboxEdition"/>), so the catalog doesn't change and older launchers aren't affected.</summary>
+        public bool IsXbox => Type == "xbox";
+        /// <summary>For the Xbox edition: the PC entry it was made from (the bot knows the game by that key).</summary>
+        public string ParentKey;
+        /// <summary>The key the bot knows this game by (an Xbox edition asks for its PC entry's builds).</summary>
+        public string BotKey => ParentKey ?? Key;
+
+        /// <summary>The Xbox edition of a PC game that has Xbox test builds: its own pill on the game's page, with its
+        /// own button (set up, install, update, play on Xbox) and Build tab.</summary>
+        public static GameEntry XboxEdition(GameEntry pc) => new GameEntry
+        {
+            Key = (pc.Key.EndsWith("-pc") ? pc.Key.Substring(0, pc.Key.Length - 3) : pc.Key) + "-xbox", ParentKey = pc.Key,
+            Name = pc.Name, Subtitle = "Xbox", Type = "xbox", Accent = pc.Accent, Tagline = pc.Tagline, Terms = pc.Terms, About = pc.About,
+            Video = pc.Video, Family = pc.Family, Edition = pc.Xbox.Name ?? "Xbox test build", TestersOnly = true, Xbox = pc.Xbox,
+            Gallery = pc.Gallery, Trailers = pc.Trailers,
+        };
 
         /// <summary>Reads one entry from the catalog's JSON. Every field is optional and has a default, so a newer catalog with extra fields still loads.</summary>
         public static GameEntry From(Dictionary<string, object> d)

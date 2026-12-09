@@ -417,7 +417,7 @@ namespace ParasiteGames.Launcher.UI
                 var locked = e.Entry.TestersOnly && !s.HasAccess(e);
                 var sp = new StackPanel { Orientation = Orientation.Horizontal };
                 // (glyphs without their own colour, so they follow the pill's: dim, lit on hover, white when picked)
-                sp.Children.Add(new TextBlock { Text = e.Entry.IsRoblox ? "" : "", FontFamily = Icons, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 9, 0) });
+                sp.Children.Add(new TextBlock { Text = e.Entry.IsXbox ? "" : e.Entry.IsRoblox ? "" : "", FontFamily = Icons, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 9, 0) });
                 sp.Children.Add(new TextBlock { Text = e.Entry.Edition.ToUpperInvariant(), VerticalAlignment = VerticalAlignment.Center });
                 if (locked) sp.Children.Add(new TextBlock { Text = "", FontFamily = Icons, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 1, 0, 0), Opacity = 0.8 });
                 var b = Btn("PillButton", sp, () => { if (x != current) pick(x); });

@@ -490,7 +490,8 @@ async def test_state(request):
 # ---- launcher 1.5's Xbox install: a pretend Xbox Device Portal (Developer Mode), on the port below this one, over
 # plain http (a real Xbox is https on 11443 with its own certificate). Basic sign-in, the CSRF cookie and header, the
 # multipart upload (main package first), the install state, the package list and starting the app, like the real one.
-XBOX = {"user": "selftest", "password": "xbox-pass", "csrf": None, "uploads": [], "installed": None, "state": [], "launched": [], "pending": None}
+XBOX = {"user": "selftest", "password": "xbox-pass", "csrf": None, "uploads": [], "installed": None, "state": [], "launched": [], "pending": None,
+        "running": False, "stopped": 0, "removed": [], "screenshots": 0, "logs": 0}
 
 
 def _xbox_auth(request):
@@ -572,15 +573,76 @@ async def xbox_launch(request):
         return web.Response(status=403, text="CSRF token missing")
     XBOX["launched"].append({"appid": base64.b64decode(request.query.get("appid", "")).decode(),
                              "package": base64.b64decode(request.query.get("package", "")).decode()})
+    XBOX["running"] = True
     return web.Response(status=200)
 
 
+# ---- 1.7: what's running, stopping, removing, a screenshot, and the game's log from its app folder ----
+async def xbox_processes(request):
+    if not _xbox_auth(request):
+        return web.Response(status=401)
+    procs = [{"ImageName": "XboxDevHome.exe", "PackageFullName": "Microsoft.XboxDevices_1.0.0.0_x64__8wekyb3d8bbwe", "ProcessId": 100}]
+    if XBOX["running"] and XBOX["installed"]:
+        procs.append({"ImageName": "Blackthorn.exe", "PackageFullName": XBOX["installed"]["PackageFullName"], "ProcessId": 4242, "AppName": "Blackthorn"})
+    return web.json_response({"Processes": procs})
+
+
+async def xbox_stop(request):
+    if not _xbox_auth(request):
+        return web.Response(status=401)
+    if not _xbox_csrf(request):
+        return web.Response(status=403, text="CSRF token missing")
+    pkg = base64.b64decode(request.query.get("package", "")).decode()
+    if not XBOX["installed"] or pkg != XBOX["installed"]["PackageFullName"]:
+        return web.json_response({"Reason": "No such app", "Success": False}, status=404)
+    XBOX["running"] = False
+    XBOX["stopped"] += 1
+    return web.Response(status=200)
+
+
+async def xbox_uninstall(request):
+    if not _xbox_auth(request):
+        return web.Response(status=401)
+    if not _xbox_csrf(request):
+        return web.Response(status=403, text="CSRF token missing")
+    pkg = request.query.get("package", "")
+    if not XBOX["installed"] or pkg != XBOX["installed"]["PackageFullName"]:
+        return web.json_response({"Reason": "No such package", "Success": False}, status=404)
+    XBOX["removed"].append(pkg)
+    XBOX["installed"] = None
+    XBOX["running"] = False
+    return web.Response(status=200)
+
+
+async def xbox_screenshot(request):
+    if not _xbox_auth(request):
+        return web.Response(status=401)
+    from PIL import Image
+    out = _io.BytesIO()
+    Image.new("RGB", (1920, 1080), (20, 60, 30)).save(out, "PNG")
+    XBOX["screenshots"] += 1
+    return web.Response(body=out.getvalue(), content_type="image/png")
+
+
+async def xbox_file(request):
+    if not _xbox_auth(request):
+        return web.Response(status=401)
+    q = request.query
+    if (q.get("knownfolderid") == "LocalAppData" and XBOX["installed"] and q.get("packagefullname") == XBOX["installed"]["PackageFullName"]
+            and q.get("path") == "\\TempState" and q.get("filename") == "UnityPlayer.log"):
+        XBOX["logs"] += 1
+        # (a path with this PC's user name in it: the launcher must take it out before the log goes anywhere)
+        return web.Response(text="Unity Player log (pretend Xbox)\nLoading C:\\Users\\" + os.environ.get("USERNAME", "someone") + "\\x\nWard C door opened\n")
+    return web.Response(status=404)
+
+
 async def xbox_test_state(request):
-    return web.json_response({k: XBOX[k] for k in ("uploads", "installed", "launched")})
+    return web.json_response({k: XBOX[k] for k in ("uploads", "installed", "launched", "running", "stopped", "removed", "screenshots", "logs")})
 
 
 async def xbox_test_reset(request):
-    XBOX.update({"csrf": None, "uploads": [], "installed": None, "state": [], "launched": [], "pending": None})
+    XBOX.update({"csrf": None, "uploads": [], "installed": None, "state": [], "launched": [], "pending": None,
+                 "running": False, "stopped": 0, "removed": [], "screenshots": 0, "logs": 0})
     return web.json_response({"ok": True})
 
 
@@ -613,6 +675,11 @@ async def start_fake_xbox(port):
     xa.router.add_get("/api/app/packagemanager/state", xbox_state)
     xa.router.add_get("/api/app/packagemanager/packages", xbox_packages)
     xa.router.add_post("/api/taskmanager/app", xbox_launch)
+    xa.router.add_delete("/api/taskmanager/app", xbox_stop)
+    xa.router.add_delete("/api/app/packagemanager/package", xbox_uninstall)
+    xa.router.add_get("/api/resourcemanager/processes", xbox_processes)
+    xa.router.add_get("/ext/screenshot", xbox_screenshot)
+    xa.router.add_get("/api/filesystem/apps/file", xbox_file)
     xa.router.add_get("/xbox/test/state", xbox_test_state)
     xa.router.add_post("/xbox/test/reset", xbox_test_reset)
     runner = web.AppRunner(xa)

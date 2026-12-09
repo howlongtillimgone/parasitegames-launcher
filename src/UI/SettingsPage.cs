@@ -30,7 +30,7 @@ namespace ParasiteGames.Launcher.UI
         // window) redraws the switches. A change made here redraws anyway through Refresh(true).
         protected override string Signature() => AccessSig + $"|{S.Settings.SpeedLimitKB}|{S.Settings.GamesFolder}|{S.Settings.ReduceMotion}|{S.Settings.CloseToTray}|" +
                                                  $"{S.Settings.StartMinimised}|{S.Settings.Notifications}|{Autostart.IsOn}|{S.RobloxWaiting}|" +
-                                                 $"{S.Settings.BackgroundDownloads}|{S.Settings.SmallerUpdates}|{S.Settings.Nightly}|{S.Settings.DiscordStatus}|{S.Settings.AskFeedback}|{S.NightlyAllowed}|{S.Settings.MusicVolume}|{S.Settings.UiSounds}|{S.Settings.AlertBoss}|{S.Settings.AlertEvents}|{S.Settings.AlertCodes}|{S.Settings.QuietHours}|{S.Settings.QuietFrom}|{S.Settings.QuietTo}|{S.Settings.ShareAchievements}|{S.Settings.ControllerOn}|{S.Settings.BigScreenAuto}|{Shell.Pad?.Connected}|{Shell.BigScreen}";
+                                                 $"{S.Settings.BackgroundDownloads}|{S.Settings.SmallerUpdates}|{S.Settings.Nightly}|{S.Settings.DiscordStatus}|{S.Settings.AskFeedback}|{S.NightlyAllowed}|{S.Settings.MusicVolume}|{S.Settings.UiSounds}|{S.Settings.AlertBoss}|{S.Settings.AlertEvents}|{S.Settings.AlertCodes}|{S.Settings.QuietHours}|{S.Settings.QuietFrom}|{S.Settings.QuietTo}|{S.Settings.ShareAchievements}|{S.Settings.ControllerOn}|{S.Settings.BigScreenAuto}|{Shell.Pad?.Connected}|{Shell.BigScreen}|{S.Settings.XboxAhead}|{S.Settings.XboxAutoUpdate}|{S.XboxConsoles.Count}|{S.XboxLabel}";
 
         protected override void Build(bool entering)
         {
@@ -125,6 +125,15 @@ namespace ParasiteGames.Launcher.UI
                 Switch("Big screen with a controller", "The whole screen with everything bigger, for a TV, as soon as a controller is used. Y switches it on and off any time.", st.BigScreenAuto,
                        on => { st.BigScreenAuto = on; st.Save(); Refresh(true); }),
                 Ui.Btn("SmallButton", Shell.BigScreen ? "LEAVE BIG SCREEN" : "TRY BIG SCREEN", () => Shell.SetBigScreen(!Shell.BigScreen))), entering, 50);
+            if (S.XboxGame is Game xg && S.HasAccess(xg))
+                col.Children.Add(Section("Xbox",
+                    Ui.T(!S.XboxSetUp ? "No Xbox set up yet: Blackthorn's Xbox test build installs on your own Xbox in Developer Mode."
+                         : S.XboxConsoles.Count > 1 ? $"{S.XboxConsoles.Count} Xboxes set up; using {S.XboxLabel}." : $"Using {S.XboxLabel} ({st.XboxHost}).", 12.5, Ui.Soft, wrap: true),
+                    Switch("Download Xbox builds ahead", "A new Xbox build downloads as soon as it's out, so installing it is just sending it to your Xbox.", st.XboxAhead,
+                           on => { st.XboxAhead = on; st.Save(); Refresh(true); }),
+                    Switch("Update my Xbox by itself", "When a new build is out and your Xbox is on (and not playing the game), it goes on by itself. You get a note when it's done.", st.XboxAutoUpdate,
+                           on => { st.XboxAutoUpdate = on; st.Save(); Refresh(true); }),
+                    Ui.Btn("SmallButton", S.XboxSetUp ? "YOUR XBOXES" : "SET UP YOUR XBOX", () => Dialogs.XboxSetup(Shell, xg))), entering, 55);
             col.Children.Add(Section("Downloads", background, smaller, nightly, folder, Ui.Stack(Ui.T("Speed limit", 14.5), Ui.T("So a download doesn't slow the rest of the house down.", 12.5, Ui.Soft), speeds.M(0, 10)), cache), entering, 60);
 
             // Right column: the same account panel as the top bar's menu (Discord and Roblox), in its roomy version.

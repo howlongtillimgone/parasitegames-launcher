@@ -48,61 +48,148 @@ namespace ParasiteGames.Launcher.UI
             return t;
         }
 
-        /// <summary>The Dev Mode Xbox: its address and Device Portal's user name and password, checked by connecting.</summary>
-        /// <param name="w">The main window that shows the card.</param>
-        /// <param name="g">The PC game whose Xbox build will be installed (used in the text).</param>
+        /// <summary>
+        /// The Xbox setup guide (1.7): the saved Xboxes (use one, forget one), then the steps for a new one or for changing
+        /// this one: Developer Mode, Device Portal, finding the Xbox on the network (or typing its address), and signing in,
+        /// checked step by step with what to do at the step that fails.
+        /// </summary>
+        /// <param name="g">The game whose Xbox build will be installed (used in the text).</param>
         public static void XboxSetup(MainWindow w, Game g)
         {
-            var st = w.State.Settings;
+            var s = w.State;
+            var st = s.Settings;
+            g = g ?? s.XboxGame;
+            var name = g?.Name ?? "the game";
+            var adding = st.XboxHost == null;
             var host = Line("Your Xbox's address", st.XboxHost);
+            var label = Line("A name for this Xbox", st.XboxName);
             var user = Line("Device Portal user name", st.XboxUser);
-            // The password is only in memory while the card is open (and on disk only if "Remember" is on, encrypted by the state).
+            // the password is only in memory while the card is open (on disk only if Remember is on, encrypted by the state)
             var pass = new PasswordBox { Style = (Style)Ui.R("PasswordField"), Height = 40 };
             System.Windows.Automation.AutomationProperties.SetName(pass, "Device Portal password");
-            if (w.State.XboxPassword != null) pass.Password = w.State.XboxPassword;
-            // "Remember" is on for a first set-up and when a password is already saved; off if the player chose not to keep one.
+            if (s.XboxPassword != null) pass.Password = s.XboxPassword;
             var remember = new CheckBox
             {
                 Style = (Style)Ui.R("Switch"), IsChecked = st.XboxHost == null || !string.IsNullOrEmpty(st.XboxPass),
                 Content = Ui.Stack(Ui.T("Remember the password", 14), Ui.T("Kept on this PC, encrypted for your Windows account. Off: asked again next time.", 12, Ui.Soft, wrap: true)),
             };
             System.Windows.Automation.AutomationProperties.SetName(remember, "Remember the password");
-            // The status line under the fields: grey while connecting, red for a problem.
-            var said = Ui.T("", 12.5, "#FF8A80", wrap: true);
-            // The Connect button is made without a click action and wired with Click below, because its handler is async
-            // and needs the other controls (Ui.Btn's action is synchronous).
-            var connect = Ui.Btn("PlayButton", "CONNECT", null);
-            connect.Height = 44; connect.FontSize = 15; connect.Padding = new Thickness(22, 0, 22, 0);
-            var cancel = Ui.Btn("SmallButton", "CANCEL", () => w.CloseCard());
-            cancel.Height = 44;
-            var forget = st.XboxHost != null ? Ui.Btn("SmallButton", "FORGET THIS XBOX", () => { w.State.ForgetXbox(); w.CloseCard(); w.State.Toast("Your Xbox's details are gone from this PC."); }) : null;
-            if (forget != null) forget.Height = 44;
-            // Checking really connects to the Xbox's Device Portal. ConnectXbox returns null when it worked, else the problem to show.
-            // The card closes only on success, so a typo can be fixed without retyping everything.
-            connect.Click += async (s, e) =>
+
+            // ---- the saved Xboxes ----
+            var saved = new StackPanel();
+            void DrawSaved()
             {
-                if (host.Text.Trim().Length == 0 || user.Text.Trim().Length == 0 || pass.Password.Length == 0) { said.Text = "Fill in all three: the address, the user name and the password."; return; }
-                connect.IsEnabled = false;
-                said.Foreground = Ui.B(Ui.Soft);
-                said.Text = "Connecting to your Xbox…";
-                var problem = await w.State.ConnectXbox(host.Text.Trim(), user.Text.Trim(), pass.Password, remember.IsChecked == true, g);
-                connect.IsEnabled = true;
-                if (problem == null) { w.CloseCard(); w.State.Toast("Connected to your Xbox."); return; }
-                said.Foreground = Ui.B("#FF8A80");
-                said.Text = problem;
+                saved.Children.Clear();
+                if (s.XboxConsoles.Count == 0) return;
+                saved.Children.Add(Ui.Label(s.XboxConsoles.Count == 1 ? "Your Xbox" : "Your Xboxes").M(0, 0, 0, 8));
+                foreach (var c in s.XboxConsoles)
+                {
+                    var h = c.Str("host");
+                    var current = string.Equals(h, st.XboxHost, StringComparison.OrdinalIgnoreCase);
+                    var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+                    var acts = Ui.Row(8, current ? Ui.T("in use", 12, Ui.Green).M(0, 6, 4, 0) : Ui.Btn("SmallButton", "USE", () => { s.SwitchXbox(h); DrawSaved(); s.Toast($"Using {c.Str("name") ?? h}."); }),
+                                         Ui.Btn("SmallButton", "FORGET", () => { if (s.AskYesNo($"Forget {c.Str("name") ?? h}? Its address and password go from this PC (the game stays on the Xbox).")) { s.ForgetXbox(h); DrawSaved(); } }));
+                    DockPanel.SetDock(acts, Dock.Right);
+                    row.Children.Add(acts);
+                    row.Children.Add(Ui.Stack(Ui.T(string.IsNullOrEmpty(c.Str("name")) ? h : c.Str("name"), 15, Ui.Text, Ui.Oswald), Ui.T(h, 12, Ui.Dim)));
+                    saved.Children.Add(row);
+                }
+                saved.Children.Add(new Border { Height = 1, Background = Ui.B("#2A2020"), Margin = new Thickness(0, 8, 0, 16) });
+            }
+            DrawSaved();
+
+            // ---- step 3: finding the Xbox ----
+            var found = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var findSaid = Ui.T("", 12.5, Ui.Soft, wrap: true);
+            var find = Ui.Btn("SmallButton", Ui.IconText("", "FIND MY XBOX", 12), null, "Look for Xboxes in Developer Mode on this network");
+            find.HorizontalAlignment = HorizontalAlignment.Left;
+            find.Click += async (o, e) =>
+            {
+                find.IsEnabled = false;
+                found.Children.Clear();
+                findSaid.Foreground = Ui.B(Ui.Soft);
+                findSaid.Text = "Looking on your network (about 5 seconds)…";
+                var list = await XboxFinder.Look(XboxFinder.TestAddresses);
+                find.IsEnabled = true;
+                if (list.Count == 0)
+                {
+                    findSaid.Foreground = Ui.B("#FF8A80");
+                    findSaid.Text = "No Xbox in Developer Mode answered. Is it on (not asleep), with Device Portal turned on (step 2), and on the same network as this PC? You can also type its address below: Dev Home shows it under Remote Access.";
+                    return;
+                }
+                findSaid.Text = list.Count == 1 ? "Found one. It's filled in below." : $"Found {list.Count}. Pick yours:";
+                foreach (var x in list)
+                {
+                    var addr = x.Address;
+                    var pill = Ui.Pill(addr.Replace("https://", "").Replace(":11443", ""), host.Text.Trim() == addr, () => { host.Text = addr; foreach (var b in found.Children.OfType<Button>()) b.Tag = b.Uid == addr ? "on" : null; });
+                    pill.Uid = addr;
+                    pill.Margin = new Thickness(0, 0, 8, 8);
+                    found.Children.Add(pill);
+                }
+                if (list.Count == 1) host.Text = list[0].Address;
             };
-            w.ShowCard(Frame("#3AA55D",
-                Ui.Heading("Your Xbox", 30),
-                Ui.T($"{g.Name}'s Xbox test build installs on your own Xbox in Developer Mode, over your home network. On the Xbox, open Dev Home: " +
-                     "its address is under Remote Access, and Remote Access Settings turns on Device Portal with a user name and password of your choice.", 13.5, Ui.Soft, wrap: true).M(0, 6, 0, 16),
-                Ui.Label("Address (like 192.168.1.20)").M(0, 0, 0, 6), host,
-                Ui.Label("User name").M(0, 12, 0, 6), user,
-                Ui.Label("Password").M(0, 12, 0, 6), pass,
-                remember.M(0, 14),
-                said.M(0, 10),
-                Ui.Row(10, connect, cancel, forget).M(0, 14)));
-            // First set-up: start in the address box. Coming back to a saved Xbox: the details are filled in, so start in the password box.
-            (st.XboxHost == null ? (UIElement)host : pass).Focus();
+
+            // ---- step 4: check and connect ----
+            var checks = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var said = Ui.T("", 12.5, "#FF8A80", wrap: true);
+            var connect = Ui.Btn("PlayButton", "CHECK AND CONNECT", null);
+            connect.Height = 44; connect.FontSize = 15; connect.Padding = new Thickness(22, 0, 22, 0);
+            var close = Ui.Btn("SmallButton", "CLOSE", () => w.CloseCard());
+            close.Height = 44;
+            connect.Click += async (o, e) =>
+            {
+                if (host.Text.Trim().Length == 0 || user.Text.Trim().Length == 0 || pass.Password.Length == 0) { said.Text = "Fill in the address, the user name and the password."; return; }
+                connect.IsEnabled = false;
+                said.Text = "";
+                checks.Children.Clear();
+                checks.Children.Add(Ui.T("Checking…", 12.5, Ui.Soft));
+                var pinned = s.XboxConsoles.FirstOrDefault(c => string.Equals(XboxPortal.Address(c.Str("host") ?? ""), XboxPortal.Address(host.Text.Trim()), StringComparison.OrdinalIgnoreCase))?.Str("cert");
+                var steps = await XboxFinder.Check(host.Text.Trim(), user.Text.Trim(), pass.Password, pinned);
+                checks.Children.Clear();
+                foreach (var step in steps.Where(x => !string.IsNullOrEmpty(x.Text) || !x.Ok))
+                    checks.Children.Add(Ui.Row(10, Ui.Glyph(step.Ok ? "" : "", 12, step.Ok ? Ui.Green : "#FF8A80"),
+                                               Ui.Stack(Ui.T(step.Name, 13.5, Ui.Text, bold: true), Ui.T(step.Text, 12.5, step.Ok ? Ui.Soft : "#FF8A80", wrap: true))).M(0, 0, 0, 8));
+                if (steps.Any(x => !x.Ok)) { connect.IsEnabled = true; return; }
+                var problem = await s.ConnectXbox(host.Text.Trim(), user.Text.Trim(), pass.Password, remember.IsChecked == true, g, label.Text);
+                connect.IsEnabled = true;
+                if (problem != null) { said.Text = problem; return; }
+                w.CloseCard();
+                s.Toast($"Connected to {s.XboxLabel}." + (s.XboxInstalled == null && s.XboxLatest != null ? " Press Install on Xbox." : ""));
+                _ = s.RefreshXbox(g);
+            };
+
+            UIElement Step(int n, string title, string text, params UIElement[] more)
+            {
+                var badge = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = Ui.B("#2A1C1C"), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top,
+                                         Child = new TextBlock { Text = n.ToString(), FontWeight = FontWeights.Bold, Foreground = Ui.B("#FFFFFF"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+                var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
+                DockPanel.SetDock(badge, Dock.Left);
+                dock.Children.Add(badge);
+                var body = Ui.Stack(new UIElement[] { Ui.T(title, 16, Ui.Text, Ui.Oswald), Ui.T(text, 13, Ui.Soft, wrap: true).M(0, 3, 0, 0) }.Concat(more).ToArray());
+                dock.Children.Add(body);
+                return dock;
+            }
+
+            var card = Frame("#3AA55D",
+                Ui.Heading(adding ? "Set up your Xbox" : "Your Xbox", 30),
+                Ui.T($"{name}'s Xbox test build installs on your own Xbox in Developer Mode, from this PC, over your home network.", 13.5, Ui.Soft, wrap: true).M(0, 6, 0, 18),
+                saved,
+                Ui.Label(adding ? "Four steps" : "Add another Xbox, or change this one").M(0, 0, 0, 12),
+                Step(1, "Developer Mode", "On the Xbox, get the Xbox Dev Mode app from the Microsoft Store and follow it (it needs a developer account on Microsoft's Partner Center). The Xbox then starts in Dev Home."),
+                Step(2, "Device Portal", "In Dev Home, open Remote Access Settings: turn on Enable Xbox Device Portal, and under Set up credentials choose a user name and password (just for Device Portal, not your Microsoft account)."),
+                Step(3, "Find your Xbox", "With the Xbox on and in Dev Home, on the same network as this PC:", find.M(0, 10, 0, 0), findSaid.M(0, 8, 0, 0), found,
+                     Ui.Label("Or its address (like 192.168.1.20)").M(0, 8, 0, 6), host),
+                Step(4, "Sign in", "With the user name and password from step 2.",
+                     Ui.Label("User name").M(0, 10, 0, 6), user, Ui.Label("Password").M(0, 10, 0, 6), pass,
+                     Ui.Label("A name for this Xbox (optional, like Living room)").M(0, 10, 0, 6), label, remember.M(0, 12, 0, 0)),
+                checks, said.M(0, 6),
+                Ui.Row(10, connect, close).M(0, 12),
+                Ui.T($"After the first install: in Dev Home, select {name}, then View details, and set App type to Game, so it gets the console's full power.", 11.5, Ui.Dim, wrap: true).M(0, 16));
+            card.Width = 700;
+            var inner = (UIElement)card.Child;
+            card.Child = new ScrollViewer { Content = inner, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(420, w.ActualHeight - 90), Padding = new Thickness(0, 0, 8, 0) };
+            w.ShowCard(card);
+            (st.XboxHost == null ? (UIElement)find : pass).Focus();
         }
 
         /// <summary>The game crashed: say so, ask what they were doing, send it (or not).</summary>
@@ -157,6 +244,7 @@ namespace ParasiteGames.Launcher.UI
             var logRow = new CheckBox { Style = (Style)Ui.R("Switch"), IsChecked = true,
                 Content = Ui.Stack(Ui.T("Send the game's log too", 14), Ui.T("The end of the last session's log. Your user and PC names are taken out first.", 12, Ui.Soft, wrap: true)) };
             System.Windows.Automation.AutomationProperties.SetName(logRow, "Send the game's log too");
+            Button xboxPic = null;   // (made below, with the other picture buttons)
             logRow.Checked += (o, e) => d.WithLog = true;
             logRow.Unchecked += (o, e) => d.WithLog = false;
             var pics = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
@@ -172,7 +260,9 @@ namespace ParasiteGames.Launcher.UI
                 d.Game = x;
                 foreach (var b in games.Children.OfType<Button>()) b.Tag = b.Uid == x.Key ? "on" : null;
                 goes.Text = $"It goes to {s.BugChannelFor(x)} in the ParasiteGames Discord with your name on it, and you'll hear in its thread when it's fixed.";
-                logRow.Visibility = x.Entry.IsPc && PlaySession.LastLog() != null ? Visibility.Visible : Visibility.Collapsed;
+                logRow.Visibility = x.Entry.IsPc && PlaySession.LastLog() != null || x.Entry.IsXbox && s.XboxInstalled != null ? Visibility.Visible : Visibility.Collapsed;
+                ((TextBlock)((StackPanel)logRow.Content).Children[0]).Text = x.Entry.IsXbox ? "Send the game's log from your Xbox" : "Send the game's log too";
+                xboxPic.Visibility = s.XboxSetUp ? Visibility.Visible : Visibility.Collapsed;
             }
             foreach (var x in s.Games)
             {
@@ -218,6 +308,16 @@ namespace ParasiteGames.Launcher.UI
                 if (dlg.ShowDialog(w) == true) foreach (var f in dlg.FileNames) if (!Add(BugPictures.FromFile(f), System.IO.Path.GetFileName(f))) break;
             }, "Add pictures from your PC");
             var paste = Ui.Btn("SmallButton", Ui.IconText("\uE77F", "PASTE", 12), () => Add(BugPictures.FromClipboard(), "the clipboard"), "Paste a picture");
+            // a picture of the Xbox's screen, through Device Portal (when an Xbox is set up)
+            xboxPic = Ui.Btn("SmallButton", Ui.IconText("", "PICTURE FROM MY XBOX", 12), null, "Take a picture of what's on the Xbox's screen now");
+            xboxPic.Click += async (o, e) =>
+            {
+                if (d.Pictures.Count >= BugPictures.Max) { s.Toast($"A report takes {BugPictures.Max} pictures at most."); return; }
+                xboxPic.IsEnabled = false;
+                var pic = await s.XboxScreenshot();
+                xboxPic.IsEnabled = true;
+                if (pic != null) Add(pic, "the Xbox's screen");
+            };
             var grab = Ui.Btn("SmallButton", Ui.IconText("\uE722", "PICTURE OF THE SCREEN", 12), null, "Hide the launcher for 3 seconds and take a picture of the screen");
             grab.Click += async (o, e) =>
             {   // hide, give them 3 seconds to bring the game up, take the picture, come back
@@ -235,8 +335,8 @@ namespace ParasiteGames.Launcher.UI
                 send.Content = d.Pictures.Count > 0 ? "SENDING THE PICTURES…" : "SENDING…";
                 d.Title = title.Text.Trim(); d.What = what.Text.Trim(); d.Steps = steps.Text.Trim(); d.Where = where.Text.Trim();
                 var inst = d.Game.Entry.IsPc ? PcGames.Detect(d.Game.Entry.Install) : null;
-                d.Version = inst?.Version ?? "";
-                d.Platform = d.Game.Entry.IsRoblox ? "Roblox" : "PC";
+                d.Version = d.Game.Entry.IsXbox ? s.XboxInstalled?.Version ?? "" : inst?.Version ?? "";
+                d.Platform = d.Game.Entry.IsRoblox ? "Roblox" : d.Game.Entry.IsXbox ? "Xbox" : "PC";
                 d.WithLog = d.WithLog && logRow.Visibility == Visibility.Visible;
                 if (await s.SendBug(d)) w.CloseCard();
                 else { send.Content = "SEND THE REPORT"; Ready(); }
@@ -252,7 +352,7 @@ namespace ParasiteGames.Launcher.UI
                 Ui.Label("How to make it happen again (optional)").M(0, 14, 0, 6), steps,
                 Ui.Label("Where in the game (optional)").M(0, 14, 0, 6), where,
                 Ui.Label("Pictures").M(0, 18, 0, 8),
-                Ui.Row(8, addFile, paste, grab),
+                new WrapPanel { Children = { addFile.M(0, 0, 8, 8), paste.M(0, 0, 8, 8), grab.M(0, 0, 8, 8), xboxPic.M(0, 0, 8, 8) } },
                 pics.M(0, 10, 0, 0),
                 picHint,
                 logRow.M(0, 14, 0, 0),
@@ -344,7 +444,7 @@ namespace ParasiteGames.Launcher.UI
             var later = Ui.Btn("SmallButton", "LATER", () => w.CloseCard());
             later.Height = 44;
             w.ShowCard(Frame(g.Entry.Accent ?? Ui.Red,
-                Ui.Heading($"How was {g.Name} {version}?", 28),
+                Ui.Heading(version.EndsWith("-Xbox") ? $"How was {g.Name} {version.Substring(0, version.Length - 5)} on Xbox?" : $"How was {g.Name} {version}?", 28),
                 Ui.T(old != null ? "You've answered for this build: change anything and send it again." :
                      "Five quick questions. Only the studio sees your answers. Bugs still go in /report.", 13.5, Ui.Soft, wrap: true).M(0, 6, 0, 18),
                 rows,

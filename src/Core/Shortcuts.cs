@@ -38,6 +38,11 @@ namespace ParasiteGames.Launcher.Core
                         if (PcGames.Detect(g.Entry.Install) != null && s.HasAccess(g))
                             tasks.Add(Task($"Play {g.Name} ({g.Entry.Edition})", "--play " + g.Key, $"Start {g.Name}'s {g.Entry.Edition} through the launcher", IconFor(g)));
                     }
+                    else if (g.Entry.IsXbox)
+                    {   // the Xbox edition: when it's on the current Xbox
+                        if (s.XboxInstalled != null && s.HasAccess(g))
+                            tasks.Add(Task($"Play {g.Name} on Xbox", "--open play:" + g.Key, $"Start {g.Name} on {s.XboxLabel}", IconFor(g)));
+                    }
                     else if (g.Entry.IsRoblox && g.Entry.Place > 0)
                         tasks.Add(Task($"Play {g.Name}" + (s.FamilyOf(g)?.Many == true ? $" ({g.Entry.Edition})" : ""), "--open play:" + g.Key, $"Open {g.Name} in Roblox", IconFor(g)));
                 }
@@ -104,7 +109,7 @@ namespace ParasiteGames.Launcher.Core
         public static string AddToDesktop(Game g)
         {
             var desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var name = g.Name + (g.Entry.IsPc ? $" ({g.Entry.Edition})" : "");
+            var name = g.Name + (g.Entry.IsPc ? $" ({g.Entry.Edition})" : g.Entry.IsXbox ? " (Xbox)" : "");
             var lnk = Path.Combine(desk, string.Concat(name.Split(Path.GetInvalidFileNameChars())) + ".lnk");
             // Windows' own shortcut maker (WScript.Shell), through late binding: no extra references needed.
             var shellType = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("Windows' shortcut maker isn't available");

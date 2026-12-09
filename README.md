@@ -18,7 +18,9 @@ This repository is the launcher's full source, published so anyone can see exact
 - **Smaller updates**: files are cut into chunks by content (FastCDC), so an update downloads only what changed.
   See [docs/UPDATES.md](docs/UPDATES.md).
 - **Launch passes** for confidential test builds: RSA-signed, for one tester on one PC, for 12 hours.
-- **Installing on an Xbox** through the console's Device Portal. See [docs/XBOX.md](docs/XBOX.md).
+- **Installing on an Xbox** through the console's Device Portal, as its own edition of the game: finding the Xbox on
+  the home network, a step-by-step connection check, several Xboxes, updates downloaded ahead (or put on by
+  themselves), older builds put back, and Xbox screenshots, logs and playtime for testers. See [docs/XBOX.md](docs/XBOX.md).
 - **Your profile**, **live alerts** (world boss, Discord events, new codes), the **RNG Quest hub**, Discord Rich
   Presence, a crash catcher, background downloads, a self-updater and a self-test that drives the real window.
 - **Notifications** in one inbox (with quiet hours), **bug reports with pictures** (each made into a fresh JPEG, with

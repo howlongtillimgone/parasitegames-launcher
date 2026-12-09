@@ -103,8 +103,8 @@ namespace ParasiteGames.Launcher.UI
             var fam = FeaturedFamily;
             // Tags above the title: "Featured", where it plays, and one status tag (update ready / testers only / players now).
             var chips = Ui.Row(8,Ui.Chip("", "Featured", Ui.Red),
-                               fam.Many ? Ui.Chip(fam.HasRoblox ? "" : "", string.Join(" · ", fam.Editions.Select(x => x.Entry.IsRoblox ? "Roblox" : "Windows").Distinct()), "#CFC6BE")
-                               : Ui.Chip(g.Entry.IsRoblox ? "" : "", g.Entry.IsRoblox ? "Roblox" : "Windows · " + (g.Entry.Subtitle ?? "PC"), "#CFC6BE"),
+                               fam.Many ? Ui.Chip(fam.HasRoblox ? "" : "", string.Join(" · ", fam.Editions.Select(x => x.Entry.IsRoblox ? "Roblox" : x.Entry.IsXbox ? "Xbox" : "Windows").Distinct()), "#CFC6BE")
+                               : Ui.Chip(g.Entry.IsRoblox ? "" : "", g.Entry.IsRoblox ? "Roblox" : g.Entry.IsXbox ? "Xbox · Developer Mode" : "Windows · " + (g.Entry.Subtitle ?? "PC"), "#CFC6BE"),
                                a.Kind == ActionKind.Update ? Ui.Chip("", "Update ready", Ui.Gold)
                                : g.Entry.TestersOnly && !S.HasAccess(g) ? Ui.Chip("", "Testers only", "#E05A50")
                                : g.Entry.IsRoblox && (g.Roblox?.Playing ?? 0) > 0 ? Ui.Chip("", $"{g.Roblox.Playing:N0} playing now", Ui.Green) : null);
