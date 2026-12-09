@@ -59,7 +59,9 @@ first list's pack holds the whole build once. Older releases must stay on GitHub
 
 1. Ask the bot for the build's file list (`GET /launcher/files`), download it and check it's for this game and version.
 2. Cut every installed file the same way, and note which chunks this PC already has, and each file's chunk list.
-3. Files whose chunk lists already match stay as they are. The rest are rebuilt. Files the new build doesn't have go.
+3. Files whose chunk lists already match stay as they are. The rest are rebuilt. Files the new build doesn't have go,
+   but only ones a previous build put there (the installed build's file list, or the files the last smaller update
+   remembered): anything else in the folder, such as a player's screenshots, stays.
 4. Download the missing chunks: for each pack, one signed link (`GET /launcher/files/pack`), then HTTP range requests,
    joining neighbouring chunks into one request (gaps up to 64 KiB, requests up to 32 MiB). Downloaded chunks go into a
    store (`got.bin` and `got.idx`), so a stopped download carries on where it stopped. Background downloads stop here.

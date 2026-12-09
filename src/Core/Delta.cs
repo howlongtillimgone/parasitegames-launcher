@@ -121,7 +121,7 @@ namespace ParasiteGames.Launcher.Core
     {
         public long Downloaded;   // bytes fetched from the packs for this update (earlier tries and the background too)
         public long Total;        // the build's size on disk
-        /// <summary>Files rebuilt (changed or missing), files deleted (not in the new build), and files left alone.</summary>
+        /// <summary>Files rebuilt (changed or missing), files deleted (the old build's, not in the new one), and files left alone.</summary>
         public int Rebuilt, Removed, Unchanged;
         public bool Prepared;     // only downloaded (a background download): Update puts it together
     }
@@ -131,7 +131,7 @@ namespace ParasiteGames.Launcher.Core
     /// them with --make-delta). Updating, the launcher cuts the installed files into chunks the same way, downloads only
     /// the chunks it doesn't have (HTTP range requests into the packs), puts the changed files together next to the
     /// game, checks each one's SHA-256, then swaps them in (putting the old ones back if anything fails) and deletes
-    /// files the new build doesn't have. Repair ("Verify files") is the same against the installed build. When a
+    /// the old build's files the new build doesn't have. Repair ("Verify files") is the same against the installed build. When a
     /// release has no file list, the game is installed for all users (Program Files), most of the build changed, or
     /// anything goes wrong, the installer is downloaded instead, as before.
     /// </summary>
@@ -445,18 +445,8 @@ namespace ParasiteGames.Launcher.Core
             // A Program Files install needs administrator rights to change; the installer asks for them, we can't, so leave it to the installer.
             if (inst.AllUsers) { Log.Write("smaller update: installed for all users (Program Files), so the installer does it"); return null; }
             var version = b.Version;
-            var r = await s.Api.Get($"/launcher/files?game={Uri.EscapeDataString(g.Key)}&version={Uri.EscapeDataString(version)}");
-            if (r.Error == "not_tester" || r.Error == "not_member") throw new LauncherException("Your tester access has ended, so the download stopped.");
-            if (!r.Ok) { Log.Write($"smaller update: no file list for {g.Key} {version} ({r.Status} {r.Error})"); return null; }
-            // The bot (testers only) hands out a short-lived signed link to the file list, which sits in the private repo.
-            DeltaManifest m;
-            using (var resp = await Api.Http.GetAsync(r.Data.Obj("manifest").Str("url"), ct))
-            {
-                if (!resp.IsSuccessStatusCode) { Log.Write($"smaller update: the file list answered {(int)resp.StatusCode}"); return null; }
-                m = DeltaManifest.Parse(await resp.Content.ReadAsByteArrayAsync());
-            }
-            // The list must be for exactly this game and version, or we would build the wrong files.
-            if (m.Game != g.Key || m.Version != version) { Log.Write("smaller update: the file list is for another build"); return null; }
+            var m = await FileList(s, g, version, ct);
+            if (m == null) return null;
             var res = new DeltaResult { Total = m.Files.Sum(f => f.Size) };
             Log.Write($"smaller update: {g.Key} {inst.Version} -> {version}, {m.Files.Count} files, {m.Chunks.Count} chunks in {m.Packs.Count} packs");
 
@@ -503,8 +493,8 @@ namespace ParasiteGames.Launcher.Core
 
             // ---- what changes ----
             // A file stays if it has the same chunk hashes in the same order; anything else (changed, damaged, missing) is rebuilt.
-            // Files on disk that the new build doesn't list are "stale" and get removed. (This also means a file a player
-            // adds by hand to the game's folder would be removed by an update.)
+            // Files on disk that the new build doesn't list are "stale" and get removed, but only files a previous build put
+            // there (see PreviousFiles): logs, screenshots or anything else a player keeps in the game's folder stay.
             var rebuild = new List<DeltaFile>();
             foreach (var f in m.Files)
             {
@@ -512,7 +502,8 @@ namespace ParasiteGames.Launcher.Core
                 else rebuild.Add(f);
             }
             var inBuild = new HashSet<string>(m.Files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
-            var stale = localLists.Keys.Where(k => !inBuild.Contains(k)).ToList();
+            var previous = await PreviousFiles(s, g, inst, m, ct);
+            var stale = localLists.Keys.Where(k => !inBuild.Contains(k) && previous.Contains(k)).ToList();
             var need = rebuild.SelectMany(f => f.Chunks).Distinct().Select(i => m.Chunks[i]).Where(c => !local.ContainsKey(c.Hash) && !got.ContainsKey(c.Hash)).ToList();
             var needBytes = need.Sum(c => (long)c.InPack);
             Log.Write($"smaller update: {rebuild.Count} files change, {stale.Count} go, {res.Unchanged} stay; {need.Count} chunks to download ({needBytes:N0} bytes)");
@@ -662,6 +653,48 @@ namespace ParasiteGames.Launcher.Core
             try { Directory.Delete(store, true); } catch (Exception) { }
             Log.Write($"smaller update done: {g.Key} {version}, {res.Rebuilt} files rebuilt, {res.Removed} removed, {res.Downloaded:N0} bytes downloaded");
             return res;
+        }
+
+        /// <summary>One build's file list, through the bot. Null when that build has none (or it can't be fetched): the caller
+        /// uses the installer instead.</summary>
+        static async Task<DeltaManifest> FileList(LauncherState s, Game g, string version, CancellationToken ct)
+        {
+            var r = await s.Api.Get($"/launcher/files?game={Uri.EscapeDataString(g.Key)}&version={Uri.EscapeDataString(version)}");
+            if (r.Error == "not_tester" || r.Error == "not_member") throw new LauncherException("Your tester access has ended, so the download stopped.");
+            if (!r.Ok) { Log.Write($"smaller update: no file list for {g.Key} {version} ({r.Status} {r.Error})"); return null; }
+            // The bot (testers only) hands out a short-lived signed link to the file list, which sits in the private repo.
+            DeltaManifest m;
+            using (var resp = await Api.Http.GetAsync(r.Data.Obj("manifest").Str("url"), ct))
+            {
+                if (!resp.IsSuccessStatusCode) { Log.Write($"smaller update: the file list answered {(int)resp.StatusCode}"); return null; }
+                m = DeltaManifest.Parse(await resp.Content.ReadAsByteArrayAsync());
+            }
+            // The list must be for exactly this game and version, or we would build the wrong files.
+            if (m.Game != g.Key || m.Version != version) { Log.Write("smaller update: the file list is for another build"); return null; }
+            return m;
+        }
+
+        /// <summary>The files a previous build put in the game's folder: the installed build's own file list (for a repair, that
+        /// is the new list itself) and the files the last smaller update recorded (<see cref="Remember"/>). Only these can be
+        /// "stale"; anything else in the folder belongs to the player. Empty when neither is known (a build from before file
+        /// lists, put there by its installer): then an update removes nothing.</summary>
+        static async Task<HashSet<string>> PreviousFiles(LauncherState s, Game g, Installed inst, DeltaManifest m, CancellationToken ct)
+        {
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var old = inst.Version == m.Version ? m : string.IsNullOrEmpty(inst.Version) ? null : await FileList(s, g, inst.Version, ct);
+                if (old != null) known.UnionWith(old.Files.Select(f => f.Path));
+            }
+            catch (Exception e) when (!(e is OperationCanceledException)) { Log.Error("smaller update: the installed build's file list", e); }
+            try
+            {
+                var d = File.Exists(Record(g.Key)) ? Json.Parse(File.ReadAllText(Record(g.Key))) : null;
+                if (d != null && string.Equals(d.Str("dir")?.TrimEnd('\\'), inst.Dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && d.Get("files") is IEnumerable files)
+                    known.UnionWith(files.OfType<string>());
+            }
+            catch (Exception e) { Log.Error("smaller update: reading the recorded files", e); }
+            return known;
         }
 
         /// <summary>Fetches the missing chunks. Chunks of one pack that sit close together are requested in one HTTP range request

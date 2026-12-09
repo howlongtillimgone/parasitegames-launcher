@@ -125,12 +125,16 @@ namespace ParasiteGames.Launcher.Core
             return BuiltIn();
         }
 
-        /// <summary>The catalog.default.json compiled into the exe: the last resort on a first run with no connection.</summary>
+        /// <summary>The catalog.default.json compiled into the exe: the last resort on a first run with no connection.
+        /// An empty list (not an error) if the resource is missing.</summary>
         public static List<GameEntry> BuiltIn()
         {
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("catalog.default.json"))
-            using (var r = new StreamReader(s))
-                return Parse(Json.Parse(r.ReadToEnd()));
+            {
+                if (s == null) { Log.Write("the built-in catalog is missing from the exe"); return new List<GameEntry>(); }
+                using (var r = new StreamReader(s))
+                    return Parse(Json.Parse(r.ReadToEnd()));
+            }
         }
 
         /// <summary>Saves the bot's catalog reply for next time (called only after a good fetch).</summary>

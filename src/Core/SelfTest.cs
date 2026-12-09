@@ -466,7 +466,9 @@ namespace ParasiteGames.Launcher.Core
                 await Settle(1500);
                 Shot("15_home_update");
                 Step("newer build in the repo -> UPDATE", inst == null || Primary("blackthorn-pc") == "UPDATE", Primary("blackthorn-pc"));
-                Step("home features the game that needs updating", inst == null || ((HomePage)w.Current) != null, null);
+                var featured = (w.Current as HomePage)?.FeaturedGame;
+                var featuredLabel = featured != null ? s.ActionFor(featured).Label : null;
+                Step("home features the game that needs updating", inst == null || (featured?.Key == "blackthorn-pc" && featuredLabel == "UPDATE"), $"{featured?.Key}: {featuredLabel}");
                 await Admin(Set("releases", rel));
                 await s.CheckMe();
 
@@ -525,6 +527,20 @@ namespace ParasiteGames.Launcher.Core
                     File.WriteAllText(Path.Combine(fake, "Blackthorn_Data", "selftest_new.txt"), "Added by the self-test's pretend build.");
                     File.Delete(Path.Combine(fake, "TEST BUILD - READ ME.txt"));
                     var made = Delta.Make(fake, outDelta, "blackthorn-pc", "1.0.99.0", "blackthorn-pc-v1.0.99.0", null, null, "1.0.99.0 test selftest", "Blackthorn Test Build 1.0.99.0 (self-test)");
+                    // the installed build's own file list (only its file names matter here: an update removes only files a previous build put there)
+                    var oldList = Path.Combine(outDelta, $"blackthorn-pc-{cur.Version}.files.gz");
+                    var oldFiles = new DeltaManifest { Game = "blackthorn-pc", Version = cur.Version, Tag = (string)r0["tag"] };
+                    oldFiles.Packs.Add((string)r0["tag"]);
+                    foreach (var f in Directory.GetFiles(cur.Dir, "*", SearchOption.AllDirectories))
+                        oldFiles.Files.Add(new DeltaFile { Path = f.Substring(cur.Dir.TrimEnd('\\').Length + 1).Replace('\\', '/'), Size = new FileInfo(f).Length, Sha = "", Chunks = new int[0] });
+                    File.WriteAllBytes(oldList, oldFiles.Write());
+                    var r0Listed = new Dictionary<string, object>(r0)
+                    {
+                        ["assets"] = ((object[])r0["assets"]).Concat(new object[] { new Dictionary<string, object> { ["name"] = Path.GetFileName(oldList), ["path"] = oldList } }).ToArray(),
+                    };
+                    // and a file of the player's own in the game's folder: no update or Verify files may remove it
+                    var mine = Path.Combine(cur.Dir, "selftest_my_notes.txt");
+                    File.WriteAllText(mine, "A file the player keeps in the game's folder (self-test).");
                     var a0 = (Dictionary<string, object>)((object[])r0["assets"])[0];
                     var rel99 = new Dictionary<string, object>(r0)
                     {
@@ -536,7 +552,7 @@ namespace ParasiteGames.Launcher.Core
                             new Dictionary<string, object> { ["name"] = "blackthorn-pc-1.0.99.0.pack", ["path"] = made["pack"] },
                         },
                     };
-                    await Admin(Set("releases", new object[] { rel99, r0 }));
+                    await Admin(Set("releases", new object[] { rel99, r0Listed }));
                     s.PredownloadInTest = true;
                     await s.CheckMe();
                     for (var i = 0; i < 1200 && s.BgJob != null; i++) await Task.Delay(100);
@@ -564,6 +580,7 @@ namespace ParasiteGames.Launcher.Core
                          && s.LastDelta.Downloaded > 0 && s.LastDelta.Downloaded < 2_000_000, $"{victim.Name}: {s.LastToast}");
                     var fine = await s.InstallPc(pc, repair: true);
                     Step("verify files: all fine, nothing downloaded", fine && s.LastDelta?.Rebuilt == 0 && s.LastDelta.Downloaded == 0 && s.LastToast.Contains("all fine"), s.LastToast);
+                    Step("the update and Verify files left the player's own file alone", File.Exists(mine), mine);
                     // back to the real 1.0.12.0: it has no file list, so its installer does it (as every build did before 1.5)
                     await Admin(Set("releases", relNow));
                     await s.CheckMe();
@@ -572,6 +589,7 @@ namespace ParasiteGames.Launcher.Core
                     Step("a build without a file list: its installer, as before (back to 1.0.12.0)", back && now12?.Version == "1.0.12.0" && File.Exists(Path.Combine(now12.Dir, "TEST BUILD - READ ME.txt"))
                          && !File.Exists(Path.Combine(now12.Dir, "Blackthorn_Data", "selftest_new.txt")), s.LastToast);
                     try { Directory.Delete(fake, true); Directory.Delete(outDelta, true); } catch (Exception) { }
+                    try { File.Delete(mine); } catch (Exception) { }
                 }
 
                 // ---- the role is taken away: locked at the next check ----

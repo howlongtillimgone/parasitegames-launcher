@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace ParasiteGames.Launcher.Core
@@ -97,7 +98,11 @@ namespace ParasiteGames.Launcher.Core
                     f.Seek(-take, SeekOrigin.End);
                     var buf = new byte[take];
                     var n = f.Read(buf, 0, take);
-                    return Encoding.UTF8.GetString(buf, 0, n);
+                    // Cut from the middle of the file, the first bytes can be the end of a UTF-8 character (10xxxxxx):
+                    // skip them, so the text starts at a whole character instead of a "?".
+                    var start = 0;
+                    if (take < f.Length) while (start < n && (buf[start] & 0xC0) == 0x80) start++;
+                    return Encoding.UTF8.GetString(buf, start, n - start);
                 }
             }
             catch (Exception e) { Log.Error("reading " + Path.GetFileName(path), e); return null; }
@@ -109,13 +114,21 @@ namespace ParasiteGames.Launcher.Core
         {
             if (string.IsNullOrEmpty(text)) return text;
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            // Longest/most specific first (the whole profile path, in both slash styles), then the bare names.
-            // Very short names (1-2 characters) are skipped, since replacing them would mangle the log.
-            foreach (var (s, r) in new[] { (profile, @"C:\Users\<user>"), (profile.Replace('\\', '/'), "C:/Users/<user>"),
-                                           (Environment.UserName, "<user>"), (Environment.MachineName, "<pc>") })
-                if (!string.IsNullOrEmpty(s) && s.Length > 2)
-                    text = System.Text.RegularExpressions.Regex.Replace(text, System.Text.RegularExpressions.Regex.Escape(s), r.Replace("$", "$$"),
-                                                                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var user = Environment.UserName;
+            var pc = Environment.MachineName;
+            // "(?!\w)": a whole name only, never the start of a longer one (C:\Users\sam is not C:\Users\samantha).
+            string Replace(string t, string pattern, string with) => Regex.Replace(t, pattern + @"(?!\w)", with.Replace("$", "$$"), RegexOptions.IgnoreCase);
+            // Most specific first: the whole profile path, in both slash styles.
+            if (!string.IsNullOrEmpty(profile))
+            {
+                text = Replace(text, Regex.Escape(profile), @"C:\Users\<user>");
+                text = Replace(text, Regex.Escape(profile.Replace('\\', '/')), "C:/Users/<user>");
+            }
+            // Then the user name, but only where it is a folder in a Users folder (another drive, the other slash, doubled
+            // \\ in JSON): anywhere else it could be an ordinary word of the log, and a short name would mangle it.
+            if (!string.IsNullOrEmpty(user)) text = Replace(text, @"(?<=[\\/]Users[\\/]+)" + Regex.Escape(user), "<user>");
+            // Then the PC name. Very short names (1-2 characters) are skipped, since replacing them would mangle the log.
+            if (pc?.Length > 2) text = Regex.Replace(text, Regex.Escape(pc), "<pc>", RegexOptions.IgnoreCase);
             return text;
         }
 

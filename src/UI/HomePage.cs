@@ -39,6 +39,9 @@ namespace ParasiteGames.Launcher.UI
         GameFamily FeaturedFamily => Count == 0 ? null : S.Families[((featured % Count) + Count) % Count];
         Game Featured => S.EditionFor(FeaturedFamily);   // the edition its button is for
 
+        /// <summary>The game featured right now, as the edition its button is for (the self-test checks it).</summary>
+        public Game FeaturedGame => Featured;
+
         /// <summary>The featured game's art: the backdrop changes as the carousel turns.</summary>
         public override ImageSource BackdropImage => Featured?.Hero;
 

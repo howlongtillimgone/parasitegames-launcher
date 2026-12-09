@@ -636,9 +636,15 @@ namespace ParasiteGames.Launcher
         // Loads the current picture. Testers-only pictures are fetched with the session token (NeedsSession); the rest need none.
         async void ShowLightboxItem()
         {
-            var it = lbItems[lbIndex];
-            lbCaption.Text = (it.Caption ?? "") + (lbItems.Count > 1 ? $"    {lbIndex + 1} / {lbItems.Count}" : "");
-            lbImage.Source = it.Full == null ? lbDirect : await Images.Get(it.Full, 0, it.NeedsSession ? State.Api.Token : null);
+            var index = lbIndex;
+            var image = lbImage;
+            var it = lbItems[index];
+            lbCaption.Text = (it.Caption ?? "") + (lbItems.Count > 1 ? $"    {index + 1} / {lbItems.Count}" : "");
+            var source = it.Full == null ? lbDirect : await Images.Get(it.Full, 0, it.NeedsSession ? State.Api.Token : null);
+            // Quick Left/Right presses can finish out of order: a picture that arrives after the viewer has moved on
+            // (another index, or a new viewer) is dropped, so a slow earlier one never covers the current one.
+            if (index != lbIndex || image != lbImage) return;
+            lbImage.Source = source;
         }
 
         // Esc closes; Left/Right step through, wrapping round at the ends.
