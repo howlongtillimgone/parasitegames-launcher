@@ -490,8 +490,13 @@ async def test_state(request):
 # ---- launcher 1.5's Xbox install: a pretend Xbox Device Portal (Developer Mode), on the port below this one, over
 # plain http (a real Xbox is https on 11443 with its own certificate). Basic sign-in, the CSRF cookie and header, the
 # multipart upload (main package first), the install state, the package list and starting the app, like the real one.
-XBOX = {"user": "selftest", "password": "xbox-pass", "csrf": None, "uploads": [], "installed": None, "state": [], "launched": [], "pending": None,
-        "running": False, "stopped": 0, "removed": [], "screenshots": 0, "logs": 0}
+# 1.7.1, after starting it failed on a real console: the token comes URL-encoded in the cookie and has to go back
+# decoded, a replaced build stays listed for a while, and modes for consoles that want the token as-is, the app id
+# alone, or a forced stop.
+XBOX_MODES = {"token": "decoded", "launch": "both", "stop": "plain"}
+XBOX = {"user": "selftest", "password": "xbox-pass", "tokens": set(), "csrf_rejects": 0, "uploads": [], "installed": None, "stale": None,
+        "state": [], "launched": [], "pending": None, "running": False, "stopped": 0, "forced": 0, "removed": [], "screenshots": 0, "logs": 0,
+        "modes": dict(XBOX_MODES)}
 
 
 def _xbox_auth(request):
@@ -499,17 +504,51 @@ def _xbox_auth(request):
     return request.headers.get("Authorization", "") == want
 
 
+def _xbox_cookie(request):
+    """The CSRF-Token cookie exactly as the client sent it back (or None)."""
+    for part in request.headers.get("Cookie", "").split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == "CSRF-Token":
+            return value
+    return None
+
+
 def _xbox_csrf(request):
-    return XBOX["csrf"] is not None and request.headers.get("X-CSRF-Token") == XBOX["csrf"]
+    """Like 2026 consoles: the token (base64, so with '=' and often '+' or '/') is URL-encoded in the cookie, and the
+    X-CSRF-Token header has to be the decoded token. Mode "raw": a console that wants it exactly as the cookie has it."""
+    import urllib.parse
+    raw = _xbox_cookie(request)
+    token = urllib.parse.unquote(raw) if raw else None
+    want = raw if XBOX["modes"]["token"] == "raw" else token
+    ok = token in XBOX["tokens"] and request.headers.get("X-CSRF-Token") == want
+    if not ok:
+        XBOX["csrf_rejects"] += 1
+    return ok
+
+
+@web.middleware
+async def xbox_token_cookie(request, handler):
+    """Any signed-in answer to a client without a good CSRF cookie hands out a new token (the console's first answer does)."""
+    import urllib.parse
+    r = await handler(request)
+    raw = _xbox_cookie(request)
+    if request.path.startswith(("/api/", "/ext/")) and _xbox_auth(request) and (raw is None or urllib.parse.unquote(raw) not in XBOX["tokens"]):
+        XBOX["issued"] = XBOX.get("issued", 0) + 1
+        if XBOX["issued"] % 4 == 0:   # every 4th: nothing to URL-encode (18 bytes: no "=", and no "+" or "/" drawn)
+            token = "+"
+            while "+" in token or "/" in token:
+                token = base64.b64encode(secrets.token_bytes(18)).decode()
+        else:   # (16 bytes: always ends in "==", so the cookie has "%3D%3D")
+            token = base64.b64encode(secrets.token_bytes(16)).decode()
+        XBOX["tokens"].add(token)
+        r.headers.add("Set-Cookie", f"CSRF-Token={urllib.parse.quote(token, safe='')}; Path=/")
+    return r
 
 
 async def xbox_info(request):
     if not _xbox_auth(request):
         return web.Response(status=401)
-    XBOX["csrf"] = secrets.token_hex(8)
-    r = web.json_response({"ComputerName": "SELFTEST-XBOX", "OsVersion": "10.0.26100.0", "ConsoleType": "Xbox Series X"})
-    r.set_cookie("CSRF-Token", XBOX["csrf"])
-    return r
+    return web.json_response({"ComputerName": "SELFTEST-XBOX", "OsVersion": "10.0.26100.0", "ConsoleType": "Xbox Series X"})
 
 
 async def xbox_install(request):
@@ -532,7 +571,8 @@ async def xbox_install(request):
             size += len(chunk)
             h.update(chunk)
         parts.append({"name": part.name, "filename": part.filename, "size": size, "sha256": h.hexdigest()})
-    XBOX["uploads"].append({"package": main, "parts": parts})
+    raw = _xbox_cookie(request) or ""
+    XBOX["uploads"].append({"package": main, "parts": parts, "plain_token": raw == __import__("urllib.parse").parse.unquote(raw)})
     if not parts or parts[0]["filename"] != main:
         return web.json_response({"Code": -2147024809, "CodeText": "E_INVALIDARG", "Reason": "The main package has to come first.", "Success": False}, status=400)
     m = re.match(r"([^_]+)_(\d+\.\d+\.\d+\.\d+)_", main)
@@ -551,6 +591,8 @@ async def xbox_state(request):
         name, ver = XBOX["pending"]
         XBOX["pending"] = None
         major, minor, build, rev = (int(x) for x in ver.split("."))
+        if XBOX["installed"] and XBOX["installed"]["Name"] == name:
+            XBOX["stale"] = {"package": XBOX["installed"], "lists": 3}   # (the replaced build stays listed for the next 3 lists)
         XBOX["installed"] = {"Name": name, "PackageFullName": f"{name}_{ver}_x64__selftest01", "PackageFamilyName": f"{name}_selftest01",
                              "PackageRelativeId": f"{name}_selftest01!App", "Version": {"Major": major, "Minor": minor, "Build": build, "Revision": rev}}
     return web.Response(status=code)
@@ -561,6 +603,11 @@ async def xbox_packages(request):
         return web.Response(status=401)
     pk = [{"Name": "Microsoft.XboxDevices", "PackageFullName": "Microsoft.XboxDevices_1.0.0.0_x64__8wekyb3d8bbwe", "PackageRelativeId": "Microsoft.XboxDevices_8wekyb3d8bbwe!App",
            "Version": {"Major": 1, "Minor": 0, "Build": 0, "Revision": 0}}]
+    if XBOX["stale"]:
+        pk.append(XBOX["stale"]["package"])   # (listed before the new one, so "the first Blackthorn" is the wrong one)
+        XBOX["stale"]["lists"] -= 1
+        if XBOX["stale"]["lists"] <= 0:
+            XBOX["stale"] = None
     if XBOX["installed"]:
         pk.append(XBOX["installed"])
     return web.json_response({"InstalledPackages": pk})
@@ -571,8 +618,17 @@ async def xbox_launch(request):
         return web.Response(status=401)
     if not _xbox_csrf(request):
         return web.Response(status=403, text="CSRF token missing")
-    XBOX["launched"].append({"appid": base64.b64decode(request.query.get("appid", "")).decode(),
-                             "package": base64.b64decode(request.query.get("package", "")).decode()})
+    appid = base64.b64decode(request.query.get("appid", "")).decode()
+    pkg = base64.b64decode(request.query.get("package", "")).decode()
+    mode = XBOX["modes"]["launch"]
+    if mode == "never" or (mode == "appid_only" and pkg):
+        return web.Response(status=403)
+    if mode == "signin":   # (what a real console answered with no profile signed in: 0x8004090A)
+        return web.json_response({"ErrorMessage": "Failed to launch the application.", "ErrorCode": -2147219190}, status=400)
+    inst = XBOX["installed"]
+    if not inst or appid != inst["PackageRelativeId"] or (pkg and pkg != inst["PackageFullName"]):
+        return web.json_response({"Reason": "The package isn't installed (or is being replaced).", "Success": False}, status=404)
+    XBOX["launched"].append({"appid": appid, "package": pkg})
     XBOX["running"] = True
     return web.Response(status=200)
 
@@ -593,10 +649,14 @@ async def xbox_stop(request):
     if not _xbox_csrf(request):
         return web.Response(status=403, text="CSRF token missing")
     pkg = base64.b64decode(request.query.get("package", "")).decode()
+    forced = request.query.get("forcestop", "").lower() in ("yes", "true")
+    if XBOX["modes"]["stop"] == "forced" and not forced:
+        return web.Response(status=403)
     if not XBOX["installed"] or pkg != XBOX["installed"]["PackageFullName"]:
         return web.json_response({"Reason": "No such app", "Success": False}, status=404)
     XBOX["running"] = False
     XBOX["stopped"] += 1
+    XBOX["forced"] += 1 if forced else 0
     return web.Response(status=200)
 
 
@@ -609,7 +669,7 @@ async def xbox_uninstall(request):
     if not XBOX["installed"] or pkg != XBOX["installed"]["PackageFullName"]:
         return web.json_response({"Reason": "No such package", "Success": False}, status=404)
     XBOX["removed"].append(pkg)
-    XBOX["installed"] = None
+    XBOX["installed"] = XBOX["stale"] = None
     XBOX["running"] = False
     return web.Response(status=200)
 
@@ -637,13 +697,23 @@ async def xbox_file(request):
 
 
 async def xbox_test_state(request):
-    return web.json_response({k: XBOX[k] for k in ("uploads", "installed", "launched", "running", "stopped", "removed", "screenshots", "logs")})
+    out = {k: XBOX[k] for k in ("uploads", "installed", "launched", "running", "stopped", "forced", "removed", "screenshots", "logs", "csrf_rejects", "modes")}
+    out["stale"] = XBOX["stale"]["package"]["PackageFullName"] if XBOX["stale"] else None
+    return web.json_response(out)
 
 
 async def xbox_test_reset(request):
-    XBOX.update({"csrf": None, "uploads": [], "installed": None, "state": [], "launched": [], "pending": None,
-                 "running": False, "stopped": 0, "removed": [], "screenshots": 0, "logs": 0})
+    XBOX.update({"tokens": set(), "csrf_rejects": 0, "uploads": [], "installed": None, "stale": None, "state": [], "launched": [], "pending": None,
+                 "running": False, "stopped": 0, "forced": 0, "removed": [], "screenshots": 0, "logs": 0, "modes": dict(XBOX_MODES)})
     return web.json_response({"ok": True})
+
+
+async def xbox_test_mode(request):
+    """How this pretend console behaves: token decoded|raw, launch both|appid_only|never|signin, stop plain|forced (JSON; missing = default)."""
+    d = await request.json()
+    XBOX["modes"] = {k: d.get(k, v) for k, v in XBOX_MODES.items()}
+    XBOX["csrf_rejects"] = 0
+    return web.json_response({"ok": True, "modes": XBOX["modes"]})
 
 
 # ---- the website's sign-in (site_account.py): Discord pretended the same way, the site at this backend's address
@@ -669,7 +739,7 @@ async def fake_discord_web(request):
 
 
 async def start_fake_xbox(port):
-    xa = web.Application(client_max_size=1 << 31)
+    xa = web.Application(client_max_size=1 << 31, middlewares=[xbox_token_cookie])
     xa.router.add_get("/api/os/info", xbox_info)
     xa.router.add_post("/api/app/packagemanager/package", xbox_install)
     xa.router.add_get("/api/app/packagemanager/state", xbox_state)
@@ -682,6 +752,7 @@ async def start_fake_xbox(port):
     xa.router.add_get("/api/filesystem/apps/file", xbox_file)
     xa.router.add_get("/xbox/test/state", xbox_test_state)
     xa.router.add_post("/xbox/test/reset", xbox_test_reset)
+    xa.router.add_post("/xbox/test/mode", xbox_test_mode)
     runner = web.AppRunner(xa)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", port).start()

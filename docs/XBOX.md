@@ -33,14 +33,30 @@ Device Portal answers on `https://<address>:11443` with the console's own self-s
 - **The certificate** is accepted the first time and remembered (its thumbprint), per console. A different certificate
   at the same address later is refused, in case something else is answering there.
 - **Signing in** is HTTP Basic, with the Device Portal user name and password.
-- **CSRF**: the first request (`GET /api/os/info`) gets a `CSRF-Token` cookie. Every request that changes something
-  sends it back in an `X-CSRF-Token` header.
+- **CSRF**: the console's first answer sets a `CSRF-Token` cookie (any answer may renew it). Every request that changes
+  something sends the cookie back and the token in an `X-CSRF-Token` header. The token is base64, so the cookie carries
+  it URL-encoded (`%3D` for `=`), and the header has to be the **decoded** token: 1.7.0 sent it as the cookie had it,
+  so the console turned starting and stopping down with an empty 403 (1.7.1 fixes this). The launcher keeps the
+  cookies itself (no CookieContainer, so path and domain rules for an IP-address host don't matter).
+- **A 403** on a call that changes something means nothing happened, so the launcher tries again: the token the other
+  way (as the cookie has it), then a fresh token both ways. The way that works is remembered for the console (this run).
+  Every 403 is logged, never the token. Before the big upload it asks for fresh tokens until one has nothing
+  URL-encoded in it (up to 6), so both ways agree, and the upload has one retry.
 - **Installing**: `POST /api/app/packagemanager/package?package=<main package file>` with one multipart upload: the main
   package (`.msix`) first, then its dependencies (`.appx`, e.g. Microsoft.VCLibs). Each part is named after its file.
 - **Waiting**: `GET /api/app/packagemanager/state` answers 204 while the Xbox is installing, then 200 when it's done
   (a JSON body with `Success: false` and a `Reason` if it failed).
-- **What's installed**: `GET /api/app/packagemanager/packages` lists `InstalledPackages`.
-- **Starting / stopping**: `POST` / `DELETE /api/taskmanager/app?appid=<base64 relative id>&package=<base64 full name>`.
+- **What's installed**: `GET /api/app/packagemanager/packages` lists `InstalledPackages`. After an install, the build it
+  replaced stays listed for a while (and builds signed under another publisher sit side by side), so the launcher takes
+  the build it just put on (or the one it knows is there), else the newest; never just the first listed. (1.7.0 took
+  the first, so it once said 1.0.10.0 was on the Xbox right after putting 1.0.11.0 on.)
+- **Starting**: `POST /api/taskmanager/app?appid=<base64 PackageRelativeId>&package=<base64 full name>` (each base64,
+  then URL-escaped), Microsoft's documented form. If the console turns that down (not for the password), the app id
+  alone, as homebrew tools for retail Dev Mode consoles send it. If neither works, the message says to start it from
+  Dev Home; the launcher still notices it running. A console with no profile signed in answers 400 with
+  `{"ErrorMessage": "Failed to launch the application.", "ErrorCode": -2147219190}` (0x8004090A) and puts a sign-in
+  prompt on the TV: the message then says to sign in on the Xbox and press Play again.
+- **Stopping**: `DELETE /api/taskmanager/app?package=<base64 full name>`, then with `&forcestop=yes` if that's turned down.
 - **Running?**: `GET /api/resourcemanager/processes`: the game is running when a process carries its package's full name.
 - **Removing**: `DELETE /api/app/packagemanager/package?package=<full name>` (its saves on the Xbox go with it).
 - **A screenshot** for bug reports: `GET /ext/screenshot`.
@@ -71,4 +87,11 @@ feedback apart: `1.0.11.0-PC`, `1.0.11.0-Xbox`).
 
 The test backend (`tests/test_backend.py`) runs a pretend Device Portal on the port below its own, over plain http,
 with the same sign-in, CSRF, upload, state, package list, start, stop, process list, removal, screenshot and log file.
-The self-test goes through the whole path on it (never searching the real network).
+Like a real console, its token is URL-encoded in the cookie and has to come back decoded (every 4th token has nothing
+to encode), and a replaced build stays listed first for a while. `POST /xbox/test/mode` makes it a console that wants
+the token as-is (`token: raw`), the app id alone (`launch: appid_only`), never starts (`launch: never`), has no profile
+signed in (`launch: signin`), or only
+stops when forced (`stop: forced`). The self-test goes through the whole path on it (never searching the real network).
+
+Sources for the protocol: Microsoft's Device Portal core API reference and WindowsDevicePortalWrapper, and open-source
+tools that drive retail Dev Mode consoles (XB Homebrew Vault, Tiramisu's `devportal.py`, Moonfin's `console.cjs`).

@@ -914,6 +914,11 @@ namespace ParasiteGames.Launcher.Core
                 var playState = await BackendState();
                 Step("Xbox: stopping it ends the session: playtime as 1.0.11.0-Xbox, then the Xbox feedback form", xState.Long("stopped") == 1 && !s.XboxRunning
                      && playState.Contains("1.0.11.0-Xbox") && feedbackShown, $"stopped {xState.Long("stopped")}, feedback {feedbackShown}");
+                // 1.7.1: a real console turned starting and stopping down (403). Its CSRF token comes URL-encoded in the cookie
+                // and has to go back decoded; the upload waits for a token with nothing encoded in it.
+                Step("Xbox: the token goes back decoded (nothing turned down), and the upload's token reads the same either way",
+                     xState.Long("csrf_rejects") == 0 && xState.Arr("uploads").LastOrDefault()?.Bool("plain_token") == true,
+                     $"{xState.Long("csrf_rejects")} turned down");
                 var xShot = await s.XboxScreenshot();
                 var xLog = await s.XboxLog(xg);
                 Step("Xbox: a picture of its screen, and the game's log with the user name taken out", xShot?.Width == 1920 && xShot.Jpeg[0] == 0xFF
@@ -944,11 +949,36 @@ namespace ParasiteGames.Launcher.Core
                      && s.InboxItems.Any(i => i.Text != null && i.Text.StartsWith("Updated by itself")), s.XboxInstalled?.Version);
                 s.Settings.XboxAutoUpdate = false;
                 s.XboxAheadInTest = false;
+                // the build it replaced stays listed for a while (listed first): the new one is shown and started
+                var staleListed = xState.Str("stale");
+                var staleStart = await s.StartOnXbox(xg);
+                xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                Step("Xbox: the replaced build is still listed for a while: the new one is shown and started", staleListed?.Contains("1.0.11.0") == true && staleStart
+                     && s.XboxInstalled?.Version == "1.0.12.0" && xState.Arr("launched").LastOrDefault()?.Str("package")?.Contains("_1.0.12.0_") == true && xState.Bool("running"),
+                     $"{staleListed}, {s.LastToast}");
+                await s.StopOnXbox(xg);
                 asked.Clear();
                 var putBack = await s.InstallOnXbox(xg, "1.0.11.0");
                 xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
                 Step("Xbox: putting an older build back asks first (saves), removes the newer one, installs the older", putBack && asked.Any(q => q.Contains("deletes")) && s.XboxInstalled?.Version == "1.0.11.0"
                      && (xState.Get("removed") as System.Collections.IEnumerable)?.Cast<object>().Count() == 1, string.Join(" | ", asked));
+                // consoles differ: one that wants the token exactly as its cookie has it, the app id alone, and only a forced stop
+                async Task XboxMode(string json) => await Api.Http.PostAsync(xboxAt + "/xbox/test/mode", new StringContent(json, Encoding.UTF8, "application/json"));
+                await XboxMode("{\"token\":\"raw\",\"launch\":\"appid_only\",\"stop\":\"forced\"}");
+                var oddStart = await s.StartOnXbox(xg);
+                var oddStop = await s.StopOnXbox(xg);
+                xState = Json.Parse(await Api.Http.GetStringAsync(xboxAt + "/xbox/test/state"));
+                Step("Xbox: a console that wants the token as-is, the app id alone and a forced stop: it still starts and stops", oddStart && oddStop
+                     && xState.Arr("launched").LastOrDefault()?.Str("package") == "" && xState.Long("forced") == 1 && !xState.Bool("running") && !s.XboxRunning,
+                     $"start {oddStart}, stop {oddStop}: {s.LastToast}");
+                await XboxMode("{\"launch\":\"never\"}");
+                var noStart = await s.StartOnXbox(xg);
+                Step("Xbox: when it won't start from the PC at all, it says so and how to start it on the TV", !noStart && s.LastToast?.Contains("Dev Home") == true && !s.XboxRunning, s.LastToast);
+                await XboxMode("{\"launch\":\"signin\"}");
+                var noProfile = await s.StartOnXbox(xg);
+                Step("Xbox: with no profile signed in on the Xbox (0x8004090A), it says to sign in there", !noProfile && s.LastToast?.Contains("profile signed in") == true
+                     && !s.LastToast.Contains("ErrorCode"), s.LastToast);
+                await XboxMode("{}");
                 var removed = await s.UninstallFromXbox(xg);
                 Step("Xbox: REMOVE FROM XBOX takes it off (after asking)", removed && s.XboxInstalled == null && s.ActionFor(xg).Kind == ActionKind.Install && asked.Count == 2, s.LastToast);
                 // a second Xbox (the same pretend one at another address), switching, forgetting

@@ -55,13 +55,16 @@ namespace ParasiteGames.Launcher.Core
     {
         /// <summary>The package's full name, its relative app id (both needed to start it), and its version (e.g. "1.0.11.0").</summary>
         public string FullName, RelativeId, Version;
+        /// <summary>The package family (name and publisher), for an app id the console didn't give ("FAMILY!App").</summary>
+        public string FamilyName;
     }
 
     /// <summary>
     /// The Xbox's Device Portal, in Developer Mode (Dev Home > Remote Access Settings turns it on, with a user name and
     /// password). It's on the home network at https://ADDRESS:11443 with the console's own certificate: the first one
     /// seen is remembered, and a different one later is refused (someone else answering at that address).
-    /// Calls that change something carry the CSRF token the console hands out as a cookie.
+    /// Calls that change something carry the CSRF token the console hands out as a cookie (1.7.1: kept by hand, as tools
+    /// that drive retail Dev Mode consoles do, and sent back URL-decoded; see <see cref="Act"/> for the retries).
     /// </summary>
     public class XboxPortal : IDisposable
     {
@@ -72,10 +75,15 @@ namespace ParasiteGames.Launcher.Core
         /// <summary>The certificate thumbprint saved from the first connect, or null when this is the first time.</summary>
         readonly string pinned;
         readonly HttpClient http;
-        /// <summary>Holds the CSRF-Token cookie the portal sets.</summary>
-        readonly CookieContainer cookies = new CookieContainer();
-        /// <summary>The CSRF token to send back in the X-CSRF-Token header on anything that changes state.</summary>
-        string csrf;
+        /// <summary>The cookies the console set (name -> value exactly as sent), all sent back on every call. Kept by hand
+        /// rather than in a CookieContainer, so path and domain rules for an IP-address host can't drop the CSRF cookie.</summary>
+        readonly Dictionary<string, string> jar = new Dictionary<string, string>();
+        /// <summary>The CSRF token, URL-decoded (csrf) and exactly as the cookie carries it (csrfRaw). The console URL-encodes it
+        /// in the cookie and wants it decoded in the X-CSRF-Token header; a console that wants it as-is is remembered.</summary>
+        string csrf, csrfRaw;
+        /// <summary>Consoles (by address) that took the token as the cookie carries it rather than decoded (this run only).</summary>
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> RawToken = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool UseRaw => RawToken.TryGetValue(Base, out var raw) && raw;
 
         /// <param name="address">The console's address (see <see cref="Address"/>).</param>
         /// <param name="user">Device Portal user name and password: HTTP Basic, set in Dev Home on the console.</param>
@@ -84,7 +92,7 @@ namespace ParasiteGames.Launcher.Core
         {
             Base = Address(address);
             pinned = pinnedThumbprint;
-            var h = new HttpClientHandler { CookieContainer = cookies, UseCookies = true };
+            var h = new HttpClientHandler { UseCookies = false };
             // The console's certificate is self-signed, so normal validation can't work. Instead use trust-on-first-use:
             // accept whatever it shows the first time (the caller saves the thumbprint), then only that same certificate
             // later, so a different device answering at that address is refused.
@@ -117,16 +125,27 @@ namespace ParasiteGames.Launcher.Core
         {
             if (method != HttpMethod.Get && csrf == null) await Hello(ct);
             var req = new HttpRequestMessage(method, Base + path) { Content = body };
-            if (csrf != null) req.Headers.Add("X-CSRF-Token", csrf);
+            if (jar.Count > 0) req.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", jar.Select(c => c.Key + "=" + c.Value)));
+            var token = UseRaw ? csrfRaw : csrf;
+            if (token != null) req.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
             using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 if (timeout != null) cts.CancelAfter(timeout.Value);
                 try
                 {
                     var r = await http.SendAsync(req, cts.Token);
-                    // The portal sets the token in a cookie named CSRF-Token; we copy it into the X-CSRF-Token header next time.
-                    foreach (Cookie c in cookies.GetCookies(new Uri(Base)))
-                        if (c.Name == "CSRF-Token") csrf = c.Value;
+                    // The portal sets the token in a cookie named CSRF-Token (any response may renew it); it goes back
+                    // in the X-CSRF-Token header next time.
+                    if (r.Headers.TryGetValues("Set-Cookie", out var set))
+                        foreach (var c in set)
+                        {
+                            var nv = c.Split(';')[0];
+                            var eq = nv.IndexOf('=');
+                            if (eq <= 0) continue;
+                            var name = nv.Substring(0, eq).Trim();
+                            jar[name] = nv.Substring(eq + 1).Trim();
+                            if (name == "CSRF-Token") { csrfRaw = jar[name].Trim('"'); csrf = Decode(csrfRaw); }
+                        }
                     return r;
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -143,18 +162,92 @@ namespace ParasiteGames.Launcher.Core
             }
         }
 
+        /// <summary>"abc%2Bd%3D" -> "abc+d=" (the cookie's URL-encoding taken off; a plus stays a plus).</summary>
+        static string Decode(string v)
+        {
+            try { return Uri.UnescapeDataString(v); } catch (Exception) { return v; }
+        }
+
+        /// <summary>A call with no body that changes something (start, stop, remove). The console refuses one with 403 when the
+        /// CSRF token doesn't match, before anything happens, so trying again is safe. Consoles differ in how they want the token
+        /// back, so after a 403 it tries the other way (as the cookie carries it, or decoded), then a fresh token both ways.
+        /// The way that works is remembered for this console. Every 403 is logged (never the token).</summary>
+        /// <param name="what">For the log ("start").</param>
+        async Task<HttpResponseMessage> Act(HttpMethod method, string path, string what, CancellationToken ct, TimeSpan timeout)
+        {
+            HttpContent Body() => method == HttpMethod.Post ? new StringContent("") : null;
+            var r = await Send(method, path, Body(), ct, timeout);
+            for (var fresh = 0; fresh < 2 && (int)r.StatusCode == 403; fresh++)
+            {
+                if (fresh == 1)
+                {   // a new token from the console
+                    Log.Write($"xbox {what}: 403, trying a fresh token");
+                    csrf = csrfRaw = null;
+                    jar.Remove("CSRF-Token");
+                    await Hello(ct);
+                    r = await Send(method, path, Body(), ct, timeout);
+                    if ((int)r.StatusCode != 403) break;
+                }
+                if (csrfRaw == null || csrfRaw == csrf) continue;   // (nothing URL-encoded in it: both ways are the same)
+                var was = UseRaw;
+                RawToken[Base] = !was;
+                Log.Write($"xbox {what}: 403, trying the token {(was ? "URL-decoded" : "as the cookie has it")}");
+                r = await Send(method, path, Body(), ct, timeout);
+                if ((int)r.StatusCode != 403) { Log.Write($"xbox {what}: that worked ({(int)r.StatusCode})"); break; }
+                RawToken[Base] = was;
+            }
+            if ((int)r.StatusCode == 403) Log.Write($"xbox {what}: still 403 (the token has URL-encoded parts: {(csrfRaw != null && csrfRaw != csrf ? "yes" : "no")})");
+            return r;
+        }
+
+        /// <summary>Before a big upload: asks for fresh tokens until one has nothing URL-encoded in it (up to 6 tries), so the
+        /// token is the same sent as-is or decoded and the console can't turn the upload down over it after it's all sent.
+        /// Keeps the last one if none comes (the upload then has its one retry).</summary>
+        async Task PlainToken(CancellationToken ct)
+        {
+            for (var i = 0; i < 6; i++)
+            {
+                if (i > 0 || csrf == null) { csrf = csrfRaw = null; jar.Remove("CSRF-Token"); await Hello(ct); }
+                if (csrfRaw == null || csrfRaw == csrf) return;
+            }
+            Log.Write("xbox install: no token without URL-encoded parts came, sending it " + (UseRaw ? "as the cookie has it" : "decoded"));
+        }
+
+        /// <summary>The console's reason for a failure, from its JSON (Reason, ErrorMessage or CodeText) or the start of its
+        /// text. (A real console answers {"ErrorMessage": "...", "ErrorCode": -2147219190}.)</summary>
+        static async Task<string> Why(HttpResponseMessage r)
+        {
+            var body = "";
+            try { body = await r.Content.ReadAsStringAsync(); } catch (Exception) { }
+            var d = Json.Parse(body);
+            var why = d?.Str("Reason") ?? d?.Str("ErrorMessage") ?? d?.Str("CodeText") ?? (body.Length > 160 ? body.Substring(0, 160) : body);
+            return string.IsNullOrWhiteSpace(why) ? null : why.Trim();
+        }
+
+        /// <summary>The console's error code (an HRESULT) from its JSON, or null.</summary>
+        static async Task<long?> ErrorCode(HttpResponseMessage r)
+        {
+            try
+            {
+                var d = Json.Parse(await r.Content.ReadAsStringAsync());
+                return d == null ? null : d.ContainsKey("ErrorCode") ? d.Long("ErrorCode") : d.ContainsKey("Code") ? d.Long("Code") : (long?)null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>0x8004090A: the console won't start a game with no profile signed in (it shows a sign-in prompt on the TV).</summary>
+        const long NoProfileSignedIn = -2147219190;
+
         /// <summary>Throws a <see cref="LauncherException"/> with the portal's own reason if the response isn't a success.</summary>
         /// <param name="doing">What was being attempted, for the message ("take the package").</param>
-        static async Task Check(HttpResponseMessage r, string doing)
+        /// <param name="tip">What to do instead, added to the message.</param>
+        static async Task Check(HttpResponseMessage r, string doing, string tip = null)
         {
             if (r.IsSuccessStatusCode) return;
             var code = (int)r.StatusCode;
             if (code == 401) throw new LauncherException("The Xbox turned down the user name or password. They're the ones you set in Dev Home > Remote Access Settings.");
-            var body = "";
-            try { body = await r.Content.ReadAsStringAsync(); } catch (Exception) { }
-            var d = Json.Parse(body);
-            var why = d?.Str("Reason") ?? d?.Str("CodeText") ?? (body.Length > 160 ? body.Substring(0, 160) : body);
-            throw new LauncherException($"The Xbox couldn't {doing} ({code}{(string.IsNullOrWhiteSpace(why) ? "" : ": " + why.Trim())}).");
+            var why = await Why(r);
+            throw new LauncherException($"The Xbox couldn't {doing} ({code}{(why == null ? "" : ": " + why)})." + (tip == null ? "" : " " + tip));
         }
 
         /// <summary>Signs in and gets the CSRF token: the console's name and system, or an exception that says what's wrong.</summary>
@@ -165,51 +258,68 @@ namespace ParasiteGames.Launcher.Core
             return Json.Parse(await r.Content.ReadAsStringAsync()) ?? new Dictionary<string, object>();
         }
 
-        /// <summary>The installed package whose name is identity, or null.</summary>
-        public async Task<XboxApp> Find(string identity, CancellationToken ct = default)
+        /// <summary>The installed package whose name is identity, or null. The console can list more than one: after an
+        /// install the build it replaced stays listed for a while (and builds signed differently sit side by side). So it's
+        /// the one with the version wanted (the build just put on, or the one known to be there) if listed, else the newest.</summary>
+        /// <param name="prefer">The version to pick when several are listed (null: the newest).</param>
+        public async Task<XboxApp> Find(string identity, CancellationToken ct = default, string prefer = null)
         {
             var r = await Send(HttpMethod.Get, "/api/app/packagemanager/packages", null, ct, TimeSpan.FromSeconds(30));
             await Check(r, "list its apps");
             var d = Json.Parse(await r.Content.ReadAsStringAsync());
+            var found = new List<XboxApp>();
             foreach (var p in d?.Arr("InstalledPackages") ?? new List<Dictionary<string, object>>())
             {
                 var full = p.Str("PackageFullName") ?? "";
                 if (!full.StartsWith(identity + "_", StringComparison.OrdinalIgnoreCase)) continue;
                 var v = p.Obj("Version");
-                return new XboxApp
+                found.Add(new XboxApp
                 {
-                    FullName = full, RelativeId = p.Str("PackageRelativeId"),
+                    FullName = full, RelativeId = p.Str("PackageRelativeId"), FamilyName = p.Str("PackageFamilyName"),
                     Version = v != null ? $"{v.Long("Major")}.{v.Long("Minor")}.{v.Long("Build")}.{v.Long("Revision")}" : full.Split('_').ElementAtOrDefault(1),
-                };
+                });
             }
-            return null;
+            if (found.Count > 1) Log.Write($"xbox: {found.Count} {identity} packages listed ({string.Join(", ", found.Select(a => a.Version))})");
+            return found.FirstOrDefault(a => prefer != null && a.Version == prefer)
+                   ?? found.OrderByDescending(a => a.Version, Comparer<string>.Create(PcGames.CompareVersions)).FirstOrDefault();
         }
 
         /// <summary>Uploads the packages (the main one first, then what it needs) and waits until the Xbox has installed them.</summary>
         /// <param name="files">Local package files, main package first (the first file's name names the upload).</param>
         public async Task Install(IList<string> files, IProgress<Progress> progress, CancellationToken ct)
         {
-            await Hello(ct);   // also fetches the CSRF token the upload needs
+            await PlainToken(ct);   // a CSRF token that reads the same however the console compares it
             var total = files.Sum(f => new FileInfo(f).Length);
-            long sent = 0;
-            using (var form = new MultipartFormDataContent("----ParasiteGames" + Guid.NewGuid().ToString("N")))
+            HttpResponseMessage r = null;
+            var flipped = false;
+            // A 403 means the console turned the token down (nothing was installed): once more, the token the other way
+            // (or a fresh one), as Act does for the small calls.
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                foreach (var f in files)
+                long sent = 0;
+                using (var form = new MultipartFormDataContent("----ParasiteGames" + Guid.NewGuid().ToString("N")))
                 {
-                    var name = Path.GetFileName(f);
-                    // One multipart request holds every package; Upload streams each file from disk instead of loading it into memory.
-                    var part = new Upload(f, n =>
+                    foreach (var f in files)
                     {
-                        sent += n;
-                        progress?.Report(new Progress { Stage = "upload", Done = sent, Total = total });
-                    }, ct);
-                    part.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-                    part.Headers.TryAddWithoutValidation("Content-Disposition", $"form-data; name=\"{name}\"; filename=\"{name}\"");
-                    form.Add(part);
+                        var name = Path.GetFileName(f);
+                        // One multipart request holds every package; Upload streams each file from disk instead of loading it into memory.
+                        var part = new Upload(f, n =>
+                        {
+                            sent += n;
+                            progress?.Report(new Progress { Stage = "upload", Done = sent, Total = total });
+                        }, ct);
+                        part.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                        part.Headers.TryAddWithoutValidation("Content-Disposition", $"form-data; name=\"{name}\"; filename=\"{name}\"");
+                        form.Add(part);
+                    }
+                    r = await Send(HttpMethod.Post, "/api/app/packagemanager/package?package=" + Uri.EscapeDataString(Path.GetFileName(files[0])), form, ct);
                 }
-                var r = await Send(HttpMethod.Post, "/api/app/packagemanager/package?package=" + Uri.EscapeDataString(Path.GetFileName(files[0])), form, ct);
-                await Check(r, "take the package");
+                if ((int)r.StatusCode != 403) break;
+                if (attempt == 1) { if (flipped) RawToken[Base] = !UseRaw; break; }   // (the other way didn't help either: put it back)
+                if (csrfRaw != null && csrfRaw != csrf) { flipped = true; RawToken[Base] = !UseRaw; Log.Write("xbox install: 403, trying the token the other way"); }
+                else { Log.Write("xbox install: 403, trying a fresh token"); csrf = csrfRaw = null; jar.Remove("CSRF-Token"); await Hello(ct); }
             }
+            await Check(r, "take the package");
             // the Xbox installs it now: 204 while it's at it, then 200 (and what happened)
             // (the portal has no push notification, so poll its install state every 1.5 seconds, for up to 20 minutes)
             progress?.Report(new Progress { Stage = "xbox" });
@@ -228,15 +338,29 @@ namespace ParasiteGames.Launcher.Core
             throw new LauncherException("The Xbox is taking very long to install it. Look at Dev Home on the TV.");
         }
 
-        /// <summary>Starts the app on the console. The portal wants the app id and package name base64-encoded in the query string.</summary>
+        /// <summary>Starts the app on the console: POST /api/taskmanager/app with the app id (PackageRelativeId, "FAMILY!App")
+        /// and the package's full name, each base64 then URL-escaped. That's Microsoft's documented form; if the console
+        /// turns it down for another reason than the password, the app id alone (the form homebrew tools for retail Dev
+        /// Mode consoles use).</summary>
         public async Task Launch(XboxApp app, CancellationToken ct = default)
         {
-            var r = await Send(HttpMethod.Post, $"/api/taskmanager/app?appid={Uri.EscapeDataString(B64(app.RelativeId))}&package={Uri.EscapeDataString(B64(app.FullName))}",
-                               new StringContent(""), ct, TimeSpan.FromSeconds(30));
-            await Check(r, "start it");
+            var appid = app.RelativeId ?? (app.FamilyName != null ? app.FamilyName + "!App" : null)
+                        ?? throw new LauncherException("The Xbox didn't say how to start it. Start it from Dev Home on the TV.");
+            HttpResponseMessage r = null;
+            foreach (var q in new[] { $"appid={Q(appid)}&package={Q(app.FullName)}", $"appid={Q(appid)}" })
+            {
+                r = await Act(HttpMethod.Post, "/api/taskmanager/app?" + q, "start", ct, TimeSpan.FromSeconds(30));
+                if (r.IsSuccessStatusCode || (int)r.StatusCode == 401) break;
+                Log.Write($"xbox start ({(q.Contains("package=") ? "app id and package" : "app id only")}): {(int)r.StatusCode} {await Why(r) ?? "(no reason given)"}"
+                          + (await ErrorCode(r) is long code ? $" 0x{code & 0xFFFFFFFF:X8}" : ""));
+                if (await ErrorCode(r) == NoProfileSignedIn)
+                    throw new LauncherException("The Xbox wants a profile signed in before it starts a game. Sign in on the Xbox (there may be a sign-in prompt on the TV), then press Play again.");
+            }
+            await Check(r, "start it", "Start it from Dev Home on the TV for now: the launcher still notices it running.");
         }
 
-        static string B64(string x) => Convert.ToBase64String(Encoding.UTF8.GetBytes(x));
+        /// <summary>Base64, then URL-escaped, for the task manager's query string.</summary>
+        static string Q(string x) => Uri.EscapeDataString(Convert.ToBase64String(Encoding.UTF8.GetBytes(x)));
 
         /// <summary>Is the app running on the console now? (Device Portal's process list carries each app's package name.)</summary>
         public async Task<bool> IsRunning(XboxApp app, CancellationToken ct = default)
@@ -248,17 +372,24 @@ namespace ParasiteGames.Launcher.Core
                 .Any(p => string.Equals(p.Str("PackageFullName"), app.FullName, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>Stops the app on the console (as closing it would).</summary>
+        /// <summary>Stops the app on the console (as closing it would): DELETE /api/taskmanager/app with the package's full
+        /// name; if the console turns that down, again with forcestop=yes (documented: stop all its processes).</summary>
         public async Task Stop(XboxApp app, CancellationToken ct = default)
         {
-            var r = await Send(HttpMethod.Delete, $"/api/taskmanager/app?package={Uri.EscapeDataString(B64(app.FullName))}", null, ct, TimeSpan.FromSeconds(30));
-            await Check(r, "stop it");
+            HttpResponseMessage r = null;
+            foreach (var q in new[] { $"package={Q(app.FullName)}", $"package={Q(app.FullName)}&forcestop=yes" })
+            {
+                r = await Act(HttpMethod.Delete, "/api/taskmanager/app?" + q, "stop", ct, TimeSpan.FromSeconds(30));
+                if (r.IsSuccessStatusCode || (int)r.StatusCode == 401) break;
+                Log.Write($"xbox stop{(q.Contains("forcestop") ? " (forced)" : "")}: {(int)r.StatusCode} {await Why(r) ?? "(no reason given)"}");
+            }
+            await Check(r, "stop it", "Quit it on the Xbox for now.");
         }
 
         /// <summary>Removes the app from the console. Its saves on the Xbox go with it.</summary>
         public async Task Uninstall(XboxApp app, CancellationToken ct = default)
         {
-            var r = await Send(HttpMethod.Delete, $"/api/app/packagemanager/package?package={Uri.EscapeDataString(app.FullName)}", null, ct, TimeSpan.FromMinutes(5));
+            var r = await Act(HttpMethod.Delete, $"/api/app/packagemanager/package?package={Uri.EscapeDataString(app.FullName)}", "remove", ct, TimeSpan.FromMinutes(5));
             await Check(r, "remove it");
         }
 
@@ -499,7 +630,7 @@ namespace ParasiteGames.Launcher.Core
                     using (var p = Portal())
                         try
                         {
-                            XboxInstalled = await p.Find(g.Entry.Xbox.Identity);
+                            XboxInstalled = await p.Find(g.Entry.Xbox.Identity, default, XboxInstalled?.Version);
                             XboxRunning = XboxInstalled != null && await p.IsRunning(XboxInstalled);
                             XboxProblem = null;
                         }
@@ -598,7 +729,7 @@ namespace ParasiteGames.Launcher.Core
                         await p.Uninstall(XboxInstalled, ct);
                     }
                     await p.Install(files, progress, ct);
-                    XboxInstalled = await p.Find(x.Identity);
+                    XboxInstalled = await p.Find(x.Identity, ct, version ?? XboxLatest?.Version);   // (the build just put on, not the one it replaced)
                 }
                 if (XboxInstalled == null) throw new LauncherException("The Xbox said it was done, but the game isn't in its list of apps. Look in Dev Home.");
                 XboxReady = null;
@@ -674,9 +805,9 @@ namespace ParasiteGames.Launcher.Core
             {
                 using (var p = Portal())
                 {
-                    var app = await p.Find(g.Entry.Xbox.Identity) ?? throw new LauncherException($"{g.Name} isn't on {XboxLabel} yet.");
+                    var app = await p.Find(g.Entry.Xbox.Identity, default, XboxInstalled?.Version) ?? throw new LauncherException($"{g.Name} isn't on {XboxLabel} yet.");
                     await act(p, app);
-                    XboxInstalled = await p.Find(g.Entry.Xbox.Identity);
+                    XboxInstalled = await p.Find(g.Entry.Xbox.Identity, default, app.Version);
                     XboxRunning = XboxInstalled != null && await p.IsRunning(XboxInstalled);
                 }
                 return true;
@@ -746,7 +877,7 @@ namespace ParasiteGames.Launcher.Core
             {
                 using (var p = Portal())
                 {
-                    var app = await p.Find(g.Entry.Xbox.Identity);
+                    var app = await p.Find(g.Entry.Xbox.Identity, default, XboxInstalled?.Version);
                     return app == null ? null : PlaySession.Scrub(await p.GameLog(app));
                 }
             }
