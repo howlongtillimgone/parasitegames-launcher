@@ -51,6 +51,7 @@ with `/signout`.
 | | |
 | --- | --- |
 | `GET /launcher/catalog` | the game list (`catalog.json` in the builds repository) |
+| `GET /launcher/credits` | the credits for other creators' work in the games (Settings > About > Credits; the same list as the website's /credits/ page) |
 | `GET /launcher/build?game=` | testers only: the newest build of a PC game, with a download link GitHub signs for a few minutes (`version=` for an older one, `channel=nightly` for pre-releases) |
 | `GET /launcher/builds?game=` | every build, for going back to an older one |
 | `GET /launcher/files?game=&version=` | testers only: the build's file list for smaller updates ([UPDATES.md](UPDATES.md)) |

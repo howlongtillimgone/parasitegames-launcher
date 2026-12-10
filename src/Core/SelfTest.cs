@@ -248,6 +248,15 @@ namespace ParasiteGames.Launcher.Core
                 w.Navigate("settings");
                 await Settle();
                 Shot("07_settings");
+                // Settings > About > Credits (1.7.2): the card opens and lists the packs (from the bot, or the copy built in)
+                var credited = Press("CREDITS");
+                await Settle(1500);
+                var creditsText = w.CardOpen ? Credits.Text(Credits.Offline()) : "";
+                Shot("07b_credits");
+                Step("settings: CREDITS opens the credits, with RabiMaster9's packs", credited && w.CardOpen && creditsText.Contains("RabiMaster9"),
+                     !credited ? "no CREDITS button" : !w.CardOpen ? "no card" : $"{creditsText.Length} characters");
+                Step("credits: the copy built into the exe has them too", Credits.Text(Credits.BuiltIn()).Contains("create.roblox.com/store/asset/"));
+                if (w.CardOpen) w.CloseCard();
 
                 // ---- Blackthorn: one page, the Roblox preview and the PC test build ----
                 // Proves: both editions share one page, the starting edition is the right one for a signed-out visitor, the gallery is locked,

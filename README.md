@@ -54,6 +54,8 @@ More in [docs/BUILDING.md](docs/BUILDING.md). The backend (part of the studio's 
 - **The code** is licensed under the [GNU General Public License v3.0](LICENSE).
 - **The art, music, sounds, logos and game names** (in `src/Assets` and `src/Audio`, and the games' names and
   pictures) are © ParasiteGames, all rights reserved, and aren't covered by the GPL. See [ASSETS.md](ASSETS.md).
+- **Other creators' work** in our games is credited in Settings > About > Credits and on
+  https://home.parasitegames.studio/credits/.
 - **The fonts** keep their own licenses: Oswald (SIL Open Font License 1.1) and Special Elite (Apache License 2.0),
   in [licenses/](licenses/).
 

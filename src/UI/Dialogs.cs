@@ -192,6 +192,32 @@ namespace ParasiteGames.Launcher.UI
             (st.XboxHost == null ? (UIElement)find : pass).Focus();
         }
 
+        /// <summary>Settings > About > Credits (1.7.2): the other creators whose work is in our games, with links to their Roblox
+        /// profiles and the packs. The same list as the website's /credits/ page; shown from the last copy (or the built-in one)
+        /// when the bot can't be reached.</summary>
+        public static async void Credits(MainWindow w)
+        {
+            var body = Ui.Stack(Ui.T("Loading the credits…", 13, Ui.Soft));
+            var close = Ui.Btn("SmallButton", "CLOSE", () => w.CloseCard());
+            close.Height = 44;
+            var card = Frame(Ui.Red,
+                Ui.Heading("Credits", 30),
+                Ui.T("Some of our games use work made by other creators. They deserve the credit, so here it is: who made it, where it came from " +
+                     "and what it's used for.", 13.5, Ui.Soft, wrap: true).M(0, 6, 0, 18),
+                body,
+                Ui.Row(10, close).M(0, 20));
+            card.Width = 700;
+            var inner = (UIElement)card.Child;
+            card.Child = new ScrollViewer { Content = inner, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(420, w.ActualHeight - 90), Padding = new Thickness(0, 0, 8, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(card, "Credits");
+            w.ShowCard(card);
+            var text = Core.Credits.Text(await Core.Credits.Load(w.State.Api));
+            body.Children.Clear();
+            body.Children.Add(string.IsNullOrEmpty(text)
+                ? Ui.T("The credits can't be shown right now. They're also on home.parasitegames.studio/credits/.", 13, Ui.Soft, wrap: true)
+                : (UIElement)Ui.Rich(text, 13.5, lineHeight: 21));
+        }
+
         /// <summary>The game crashed: say so, ask what they were doing, send it (or not).</summary>
         /// <param name="g">The game that crashed.</param>
         /// <param name="c">What was found about the crash (build, minutes played, error text). Sent only if the player agrees.</param>

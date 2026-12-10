@@ -139,7 +139,7 @@ namespace ParasiteGames.Launcher.UI
             // Right column: the same account panel as the top bar's menu (Discord and Roblox), in its roomy version.
             col2.Children.Add(Section("Accounts", Shell.AccountPanel(compact: false)), entering, 120);
 
-            // About: the version, which server it talks to, and buttons for updates, the log folder and the Discord invite.
+            // About: the version, which server it talks to, and buttons for updates, the log folder, the Discord invite and the credits.
             var upd = S.LauncherUpdate;
             var about = Ui.Stack(
                 Ui.T($"Launcher {App.Version}" + (upd != null ? $" · {upd.Version} is out" : " · up to date"), 14.5),
@@ -151,7 +151,8 @@ namespace ParasiteGames.Launcher.UI
                         S.Toast(S.LauncherUpdate != null ? $"Launcher {S.LauncherUpdate.Version} is out." : "You have the newest launcher.");
                     }),
                     Ui.Btn("SmallButton", "OPEN LOG FOLDER", () => Process.Start("explorer.exe", $"\"{Paths.Data}\"")),
-                    Ui.Btn("SmallButton", "DISCORD SERVER", () => S.OpenUrl(S.Invite))).M(0, 12));
+                    Ui.Btn("SmallButton", "DISCORD SERVER", () => S.OpenUrl(S.Invite)),
+                    Ui.Btn("SmallButton", "CREDITS", () => Dialogs.Credits(Shell))).M(0, 12));
             col2.Children.Add(Section("About", about), entering, 180);
             // The columns scroll under the fixed header.
             root.Children.Add(new ScrollViewer { Content = cols, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });

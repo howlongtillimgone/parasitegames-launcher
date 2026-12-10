@@ -84,6 +84,9 @@
     <EmbeddedResource Include="achievements.blackthorn.json">
       <LogicalName>achievements.blackthorn.json</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="credits.default.json">
+      <LogicalName>credits.default.json</LogicalName>
+    </EmbeddedResource>
     <None Include="app.manifest" />
     <Content Include="Audio\*.mp3;Audio\*.wav">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

@@ -1,0 +1,420 @@
+{
+  "_note": "The one list of third-party assets ParasiteGames' games use. build.py turns it into /credits/ and copies it to site/assets/credits.json; the bot serves that copy at /launcher/credits for the launcher; RNG Quest's CreditsConfig.luau carries the same entries. Found in Studio (2026-12-10) by who uploaded each mesh, texture and sound in the place.",
+  "updated": "10 December 2026",
+  "intro": "Some of our games use work made by other creators. They deserve the credit, so here it is: who made it, where it came from and what we used it for.",
+  "contact": "If your work is here and you'd like it credited differently, or taken out, open a ticket in our Discord and I'll sort it out.",
+  "games": [
+    {
+      "key": "rngquest",
+      "name": "RNG Quest",
+      "note": "The original RNG Quest (September to November 2026) used these Creator Store packs. The new RNG Quest, coming in spring 2027, is being made with all-original models, pets, weapons and effects.",
+      "sections": [
+        {
+          "name": "Weapons and props",
+          "entries": [
+            {
+              "creator": "RabiMaster9",
+              "userId": 11128951802,
+              "pack": "384 Low Poly Fantasy Sword & Weapon Models",
+              "assetId": 116904472480409,
+              "price": "paid",
+              "usedFor": "The 352 weapons of the Fantasy Arsenal"
+            },
+            {
+              "creator": "RabiMaster9",
+              "userId": 11128951802,
+              "pack": "32 Free Low Poly Fantasy Sword & Weapon Models",
+              "assetId": 109984325205666,
+              "price": "free",
+              "usedFor": "The Fire and Pirate swords"
+            },
+            {
+              "creator": "RabiMaster9",
+              "userId": 11128951802,
+              "pack": "256 Low Poly Fantasy RPG Adventure Models",
+              "assetId": 74346653842958,
+              "price": "paid",
+              "usedFor": "Props, staffs, bows and the treasure chests"
+            },
+            {
+              "creator": "RabiMaster9",
+              "userId": 11128951802,
+              "pack": "36 Free Low Poly Fantasy RPG Adventure Models",
+              "assetId": 86613298875132,
+              "price": "free",
+              "usedFor": "Props, staffs and the bow"
+            },
+            {
+              "creator": "BL00MIE",
+              "userId": 732497403,
+              "pack": "Low Poly Weapon Pack",
+              "assetId": 2913174675,
+              "price": "free",
+              "usedFor": "The first 53 weapons (swords, axes, maces and more)"
+            }
+          ]
+        },
+        {
+          "name": "Pets and eggs",
+          "entries": [
+            {
+              "creator": "K_PCU",
+              "userId": 5848195631,
+              "usedFor": "111 pets and the egg models"
+            },
+            {
+              "creator": "orzeszki2",
+              "userId": 803037728,
+              "usedFor": "26 pets"
+            },
+            {
+              "creator": "Gib Dev",
+              "groupId": 982408291,
+              "usedFor": "The egg textures"
+            }
+          ]
+        },
+        {
+          "name": "Effects",
+          "entries": [
+            {
+              "creator": "GoldenMan_Dev",
+              "userId": 3797769772,
+              "pack": "The Golden Particle Pack",
+              "assetId": 16354714995,
+              "price": "free",
+              "usedFor": "Particle textures for hits, auras and spells"
+            },
+            {
+              "creator": "buildthomas",
+              "userId": 1659965,
+              "pack": "rain",
+              "assetId": 1822883048,
+              "price": "free",
+              "usedFor": "The rain streaks (the texture from the open-source Roblox Rain module)"
+            }
+          ],
+          "also": {
+            "label": "Particle and effect textures by",
+            "people": [
+              {
+                "name": "gkku",
+                "userId": 358230
+              },
+              {
+                "name": "ScThunder_ss",
+                "userId": 2496071691
+              },
+              {
+                "name": "lovlicious",
+                "userId": 121797930
+              },
+              {
+                "name": "Yuruzuu",
+                "userId": 1506485094
+              },
+              {
+                "name": "Isathyst",
+                "userId": 1149476258
+              },
+              {
+                "name": "ghxstying",
+                "userId": 105877980
+              },
+              {
+                "name": "armanipapes",
+                "userId": 2613710573
+              },
+              {
+                "name": "Snaliel",
+                "userId": 202693941
+              },
+              {
+                "name": "Kajuro",
+                "userId": 91227365
+              },
+              {
+                "name": "Ninja215215",
+                "userId": 24260908
+              },
+              {
+                "name": "imShuang01",
+                "userId": 862770978
+              },
+              {
+                "name": "moy466",
+                "userId": 414098001
+              },
+              {
+                "name": "ReiAkaris",
+                "userId": 2634388208
+              },
+              {
+                "name": "QwinkleTea",
+                "userId": 3032865732
+              },
+              {
+                "name": "RealmOfChampions",
+                "userId": 4000305455
+              },
+              {
+                "name": "JefferyCaul",
+                "userId": 1250278005
+              },
+              {
+                "name": "JamProfessional",
+                "userId": 880873899
+              },
+              {
+                "name": "Senzial",
+                "userId": 50391382
+              },
+              {
+                "name": "Midori8972",
+                "userId": 1586187744
+              },
+              {
+                "name": "SebasJittai",
+                "userId": 229665802
+              },
+              {
+                "name": "jxydnnnn_alt2",
+                "userId": 2705497093
+              },
+              {
+                "name": "DevouringPK",
+                "userId": 4714186880
+              },
+              {
+                "name": "IxJoke",
+                "userId": 1457785620
+              },
+              {
+                "name": "jers_e",
+                "userId": 198131804
+              },
+              {
+                "name": "ILuvMrCool",
+                "userId": 747447782
+              },
+              {
+                "name": "DogmathPan",
+                "userId": 2013561731
+              },
+              {
+                "name": "kirbyzaz",
+                "userId": 29775193
+              },
+              {
+                "name": "Luvthyst",
+                "userId": 2493706462
+              },
+              {
+                "name": "Sofloann",
+                "userId": 3668760
+              },
+              {
+                "name": "Clazite_VFX",
+                "userId": 2337173017
+              },
+              {
+                "name": "cathorolokochup",
+                "userId": 1204715169
+              },
+              {
+                "name": "Goldthumb8",
+                "userId": 26269253
+              },
+              {
+                "name": "Racoon2022",
+                "userId": 530063214
+              },
+              {
+                "name": "gutygummybear",
+                "userId": 3769295433
+              },
+              {
+                "name": "sasuka0627",
+                "userId": 59383392
+              },
+              {
+                "name": "JDLENL",
+                "userId": 5756598
+              },
+              {
+                "name": "BloxScience",
+                "userId": 82425882
+              },
+              {
+                "name": "Arch_Mage",
+                "userId": 4416634
+              },
+              {
+                "name": "iiRainbowTaco",
+                "userId": 197673154
+              },
+              {
+                "name": "s2nke",
+                "userId": 105890083
+              },
+              {
+                "name": "pleasefreepets121",
+                "userId": 986960504
+              },
+              {
+                "name": "22freshfrenchfries",
+                "userId": 1001242712
+              },
+              {
+                "name": "IAmTiel",
+                "userId": 2010550386
+              },
+              {
+                "name": "Erialyis",
+                "userId": 67448726
+              },
+              {
+                "name": "kmfssfkm",
+                "userId": 366397812
+              },
+              {
+                "name": "Hiroshou",
+                "userId": 372949295
+              },
+              {
+                "name": "Vupatu",
+                "userId": 25642
+              },
+              {
+                "name": "Sraikoo",
+                "userId": 1986291729
+              },
+              {
+                "name": "DevLuckk",
+                "userId": 205264718
+              },
+              {
+                "name": "Z0nito",
+                "userId": 3204456279
+              },
+              {
+                "name": "arlthmetic",
+                "userId": 5946737
+              },
+              {
+                "name": "SionixKev",
+                "userId": 66399517
+              },
+              {
+                "name": "liamdrwho",
+                "userId": 97663016
+              },
+              {
+                "name": "coolestfloppa",
+                "userId": 3302546429
+              },
+              {
+                "name": "purushotham",
+                "userId": 115607588
+              },
+              {
+                "name": "eduardobrg",
+                "userId": 71915679
+              },
+              {
+                "name": "duncan778",
+                "userId": 10212489
+              },
+              {
+                "name": "RBXKevo",
+                "userId": 1138722984
+              },
+              {
+                "name": "Spectrabox",
+                "userId": 947399
+              },
+              {
+                "name": "badsamaa",
+                "userId": 37652624
+              },
+              {
+                "name": "IFoamyz",
+                "userId": 171500741
+              },
+              {
+                "name": "adoaks08",
+                "userId": 682549270
+              },
+              {
+                "name": "XYZ12YT212",
+                "userId": 1543004908
+              },
+              {
+                "name": "OmniiKing",
+                "userId": 356400406
+              },
+              {
+                "name": "PersonThatExlsts",
+                "userId": 3456900155
+              }
+            ]
+          }
+        },
+        {
+          "name": "Sounds",
+          "entries": [
+            {
+              "creator": "ProSoundEffects",
+              "userId": 7462895450,
+              "price": "free",
+              "usedFor": "Crickets, birds, crowd, waterfall and fountain ambience"
+            },
+            {
+              "creator": "Mukar",
+              "userId": 186094,
+              "pack": "Ambient wind",
+              "assetId": 5799870105,
+              "price": "free",
+              "usedFor": "Wind"
+            },
+            {
+              "creator": "j_rahf",
+              "userId": 1907622137,
+              "pack": "Light-Rain-Loop (actually loops)",
+              "assetId": 7127218501,
+              "price": "free",
+              "usedFor": "Rain"
+            },
+            {
+              "creator": "FormalCircuit_dev",
+              "userId": 9244235495,
+              "pack": "campfire wood crackling",
+              "assetId": 134379431802298,
+              "price": "free",
+              "usedFor": "Campfires"
+            },
+            {
+              "creator": "Roblox",
+              "userId": 1,
+              "price": "free",
+              "usedFor": "Sword swing, lunge and unsheathe sounds"
+            }
+          ]
+        },
+        {
+          "name": "Code",
+          "entries": [
+            {
+              "creator": "loleris",
+              "userId": 2312310,
+              "pack": "ProfileStore",
+              "assetId": 109379033046155,
+              "price": "free",
+              "usedFor": "Saving player data"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
