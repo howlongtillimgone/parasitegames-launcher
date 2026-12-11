@@ -9,7 +9,7 @@
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="64" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
-    <Border x:Name="Frame" BorderBrush="#2A2020" BorderThickness="1">
+    <Border x:Name="Frame" BorderBrush="#2F2527" BorderThickness="1">
         <Grid x:Name="Root" ClipToBounds="True"/>
     </Border>
 </Window>

@@ -48,6 +48,10 @@ namespace ParasiteGames.Launcher.Core
         public Dictionary<string, object> Accepted = new Dictionary<string, object>();
         /// <summary>Game family -> the edition last looked at</summary>
         public Dictionary<string, object> Editions = new Dictionary<string, object>();
+        /// <summary>1.8: other testers see your name under "playing now" while you play a test build (the count always includes you)</summary>
+        public bool SharePlaying = true;
+        /// <summary>1.8: edition key -> the newest build seen on its TESTING tab (newer ones are marked NEW there)</summary>
+        public Dictionary<string, object> SeenBuilds = new Dictionary<string, object>();
         /// <summary>Game key -> its last launch ticket {ticket, expires}</summary>
         public Dictionary<string, object> Tickets = new Dictionary<string, object>();
         /// <summary>A launcher version the player chose to skip, so the update banner stays away until a newer one.</summary>
@@ -151,6 +155,8 @@ namespace ParasiteGames.Launcher.Core
                 s.LastMe = d.Obj("last_me");
                 s.Accepted = d.Obj("accepted") ?? new Dictionary<string, object>();
                 s.Editions = d.Obj("editions") ?? new Dictionary<string, object>();
+                s.SeenBuilds = d.Obj("seen_builds") ?? new Dictionary<string, object>();
+                s.SharePlaying = d.Bool("share_playing", true);
                 s.Tickets = d.Obj("tickets") ?? new Dictionary<string, object>();
                 s.tokenBlob = d.Str("session");
                 s.SkippedLauncherVersion = d.Str("skipped_launcher");
@@ -206,7 +212,7 @@ namespace ParasiteGames.Launcher.Core
                     ["notifications"] = Notifications, ["games_folder"] = GamesFolder, ["speed_limit_kb"] = SpeedLimitKB,
                     ["last_news"] = LastNewsSeen, ["background_downloads"] = BackgroundDownloads, ["smaller_updates"] = SmallerUpdates, ["xbox_host"] = XboxHost, ["xbox_user"] = XboxUser, ["xbox_cert"] = XboxCert, ["xbox_pass"] = XboxPass, ["xbox_name"] = XboxName, ["xbox_consoles"] = XboxConsoles, ["xbox_ahead"] = XboxAhead, ["xbox_auto_update"] = XboxAutoUpdate, ["nightly"] = Nightly,
                     ["discord_status"] = DiscordStatus, ["ask_feedback"] = AskFeedback, ["pending_playtime"] = PendingPlaytime,
-                    ["music_volume"] = MusicVolume, ["ui_sounds"] = UiSounds, ["muted"] = Muted, ["editions"] = Editions, ["tickets"] = Tickets,
+                    ["music_volume"] = MusicVolume, ["ui_sounds"] = UiSounds, ["muted"] = Muted, ["editions"] = Editions, ["seen_builds"] = SeenBuilds, ["share_playing"] = SharePlaying, ["tickets"] = Tickets,
                     ["alert_boss"] = AlertBoss, ["alert_events"] = AlertEvents, ["alert_codes"] = AlertCodes, ["seen_codes"] = SeenCodes, ["codes_primed"] = CodesPrimed, ["quiet_hours"] = QuietHours, ["quiet_from"] = QuietFrom, ["quiet_to"] = QuietTo,
                     ["share_achievements"] = ShareAchievements, ["controller"] = ControllerOn, ["big_screen_auto"] = BigScreenAuto, ["achievements_sig"] = AchievementsSig, ["achievements_at"] = AchievementsAt,
                 };

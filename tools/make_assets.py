@@ -18,7 +18,7 @@ ASSETS.mkdir(parents=True, exist_ok=True)
 FONTS.mkdir(parents=True, exist_ok=True)
 
 
-def hero(src, out, crop_x=0.5):
+def hero(src, out, crop_x=0.5, width=1600):
     im = Image.open(src).convert("RGB")
     w, h = im.size
     target = 16 / 9
@@ -26,7 +26,7 @@ def hero(src, out, crop_x=0.5):
         nw = int(h * target)
         x = int((w - nw) * crop_x)
         im = im.crop((x, 0, x + nw, h))
-    im = im.resize((1600, 900), Image.LANCZOS)
+    im = im.resize((width, width * 9 // 16), Image.LANCZOS)
     im.save(ASSETS / out, quality=86, optimize=True, progressive=True)
 
 
@@ -48,23 +48,29 @@ ico = Image.open(emblem).convert("RGBA")
 ico.save(ASSETS / "app.ico", sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (128, 128), (256, 256)])
 square(emblem, "icon_default.png", 128, pad=0.04)
 
-# heroes (the big picture behind each game)
-hero(ROOT / "BlackthornUnity" / "Screenshots" / "3_lights_on_waiting_corner.png", "hero_blackthorn-pc.jpg", 0.5)
+# heroes (the big picture behind each game). 1.8: Blackthorn's key art, the same as the website's heroes (the loading
+# screen's 2560 x 1440 pictures: the hospital's front for the PC and Xbox builds, the gate for every page without a game),
+# kept at 2400 wide so they stay sharp on a big screen.
+LOADING = ROOT / "BlackthornUnity" / "Assets" / "Resources" / "Loading"
+hero(LOADING / "chapter1_2.png", "hero_blackthorn-pc.jpg", 0.5, 2400)
 hero(THUMBS / "thumb2_eastwing.png", "hero_blackthorn-roblox.jpg", 0.5)
-hero(BOT / "branding" / "out" / "banner.png", "hero_default.jpg", 0.5)
+hero(LOADING / "chapter1_1.png", "hero_default.jpg", 0.5, 2400)
 hero(BOT / "branding" / "out" / "banner.png", "hero_rngquest.jpg", 0.5)
+
+# 1.8: Blackthorn's showcase tabs (features, chapters) and the coming-soon cards: the website's own pictures, small
+SHOW = ["bt_note", "bt_dorm", "bt_records", "bt_east_wing", "bt_stair_torch", "bt_reception", "bt_lobby", "bt_stair_lights", "bt_plant",
+        "bt_gatehouse", "bt_ch2a", "bt_ch3a", "bt_lower", "rq_monsters", "pg_pill"]
+for name in SHOW:
+    im = Image.open(BOT / "site" / "assets" / "pf" / f"{name}.jpg").convert("RGB")
+    im = im.resize((560, round(im.height * 560 / im.width)), Image.LANCZOS)
+    im.save(ASSETS / f"show_{name}.jpg", quality=84, optimize=True, progressive=True)
 
 # library icons
 square(THUMBS / "icon_512.png", "icon_blackthorn-pc.png", 128)
 square(THUMBS / "icon_512.png", "icon_blackthorn-roblox.png", 128)
 square(BOT / "branding" / "expressions" / "stickers" / "rng_quest.png", "icon_rngquest.png", 128)
 
-# film grain laid over the picture
-random.seed(7)
-g = Image.new("L", (256, 256))
-g.putdata([random.randint(0, 255) for _ in range(256 * 256)])
-g = g.filter(ImageFilter.GaussianBlur(0.6))
-g.save(ASSETS / "grain.png", optimize=True)
+# (1.8: no film grain any more: the website's calmer look)
 
 # ---- the cinematic layers (1.1): smoke, veins, a big emblem for the start-up reveal ----------------------------------
 def value_noise(w, h, octaves, seed):

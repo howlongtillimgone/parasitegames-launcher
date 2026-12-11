@@ -23,6 +23,8 @@ namespace ParasiteGames.Launcher.Core
         public bool HasPc => Editions.Any(g => g.Entry.IsPc);
         /// <summary>An Xbox edition (1.7).</summary>
         public bool HasXbox => Editions.Any(g => g.Entry.IsXbox);
+        /// <summary>The game is paused (1.8): see <see cref="GameEntry.Paused"/>.</summary>
+        public bool Paused => Editions.Any(g => g.Entry.Paused);
     }
 
     public partial class LauncherState

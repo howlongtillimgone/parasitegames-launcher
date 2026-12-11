@@ -24,7 +24,7 @@ namespace ParasiteGames.Launcher.UI
         public override double Darkness => 0.88;
 
         /// <inheritdoc/>
-        public override double Veins => 0.25;
+        public override double Veins => 0;
 
         // Every setting the page shows goes in the signature, so a change made elsewhere (the tray menu, another
         // window) redraws the switches. A change made here redraws anyway through Refresh(true).
@@ -37,7 +37,7 @@ namespace ParasiteGames.Launcher.UI
             // Less margin on the right than the left: the page scrolls, and the scrollbar sits in that gap.
             Margin = new Thickness(56, 26, 40, 0);
             var root = new DockPanel();
-            var head = Header("Settings", $"ParasiteGames launcher {App.Version}");
+            var head = Header("Settings", $"ParasiteGames launcher {App.Version}", null, "Launcher");
             DockPanel.SetDock(head, Dock.Top);
             root.Children.Add(head);
             // two columns: how it runs and downloads on the left, accounts and about on the right
@@ -64,14 +64,16 @@ namespace ParasiteGames.Launcher.UI
                        on => { st.CloseToTray = on; st.Save(); Refresh(true); }),
                 Switch("Build notes", "A note by the clock when a new build is out or a download finishes.", st.Notifications,
                        on => { st.Notifications = on; st.Save(); Refresh(true); }),
-                Switch("Reduce motion", "Stills the smoke, veins, slow zoom, flicker and the start-up reveal.", st.ReduceMotion,
+                Switch("Reduce motion", "Stills the slow zoom behind the pages, the smoke and veins on Blackthorn's pages, and the start-up reveal.", st.ReduceMotion,
                        on => { st.ReduceMotion = on; st.Save(); Shell.SetMotion(!on); Refresh(true); }),
                 Switch("Show what I'm doing on Discord", "\"Playing ParasiteGames\" on your profile: browsing, downloading, or the game you're in.", st.DiscordStatus,
                        on => { st.DiscordStatus = on; st.Save(); S.UpdatePresence(); Refresh(true); }),
                 Switch("Show my Blackthorn achievements on Discord", "Synced from the game's save: /achievements in the Discord and your profile on the website show them. Off: they're taken off.", st.ShareAchievements,
                        async on => { st.ShareAchievements = on; st.Save(); Refresh(true); if (on) await S.SyncAchievements(force: true); else await S.HideAchievements(); }),
                 Switch("Ask for feedback after playing", "After a test session of 10 minutes or more, the build's five-question feedback form (once per build).", st.AskFeedback,
-                       on => { st.AskFeedback = on; st.Save(); Refresh(true); })), entering, 0);
+                       on => { st.AskFeedback = on; st.Save(); Refresh(true); }),
+                Switch("Show me under \"playing now\"", "While you play a Blackthorn test build, other testers see your name in the launcher. Off: you're only counted.", st.SharePlaying,
+                       async on => { st.SharePlaying = on; st.Save(); Refresh(true); await S.PlayingBeat(); })), entering, 0);
 
             // Games folder: where NEW PC games install (CHANGE opens a folder picker, DEFAULT only shows once a folder is set).
             var folder = new DockPanel();
@@ -108,11 +110,11 @@ namespace ParasiteGames.Launcher.UI
                 Switch("UI sounds", "Soft clicks, hovers and page turns.", st.UiSounds, on => { st.UiSounds = on; Sound.UiSounds = on; st.Save(); Refresh(true); })), entering, 30);
             col.Children.Add(Section("Alerts",
                 Ui.T("By the clock while the launcher is in the tray, or in the window when it's open. Click one to open its page.", 12.5, Ui.Soft, wrap: true),
-                Switch("World boss", $"A note {LauncherState.BossLeadMinutes} minutes before RNG Quest's world boss spawns (and when it's a duo).", st.AlertBoss,
+                S.RngQuestPaused ? null : Switch("World boss", $"A note {LauncherState.BossLeadMinutes} minutes before RNG Quest's world boss spawns (and when it's a duo).", st.AlertBoss,
                        on => { st.AlertBoss = on; st.Save(); Refresh(true); }),
                 Switch("Discord events", $"When an event in our server is {LauncherState.EventLeadMinutes} minutes away, and when it starts.", st.AlertEvents,
                        on => { st.AlertEvents = on; st.Save(); Refresh(true); }),
-                Switch("New RNG Quest codes", "As soon as a new code goes live, with what it gives.", st.AlertCodes,
+                S.RngQuestPaused ? null : Switch("New RNG Quest codes", "As soon as a new code goes live, with what it gives.", st.AlertCodes,
                        on => { st.AlertCodes = on; st.Save(); Refresh(true); }),
                 Switch("Quiet hours", "Nothing pops up at night: alerts and notes still go to the notifications (the bell, top right).", st.QuietHours,
                        on => { st.QuietHours = on; st.Save(); Refresh(true); }),
@@ -144,15 +146,22 @@ namespace ParasiteGames.Launcher.UI
             var about = Ui.Stack(
                 Ui.T($"Launcher {App.Version}" + (upd != null ? $" · {upd.Version} is out" : " · up to date"), 14.5),
                 Ui.T($"Talks to {S.Api.Base}" + (S.Online ? "" : " (can't reach it right now)"), 12.5, Ui.Soft),
-                Ui.Row(8,
-                    upd != null ? Ui.Btn("SmallButton", "UPDATE NOW", () => Shell.UpdateLauncher()) : Ui.Btn("SmallButton", "CHECK FOR UPDATES", async () =>
+                new WrapPanel
+                {
+                    Margin = new Thickness(0, 12, 0, 0),
+                    Children =
                     {
-                        await S.CheckLauncherUpdate();
-                        S.Toast(S.LauncherUpdate != null ? $"Launcher {S.LauncherUpdate.Version} is out." : "You have the newest launcher.");
-                    }),
-                    Ui.Btn("SmallButton", "OPEN LOG FOLDER", () => Process.Start("explorer.exe", $"\"{Paths.Data}\"")),
-                    Ui.Btn("SmallButton", "DISCORD SERVER", () => S.OpenUrl(S.Invite)),
-                    Ui.Btn("SmallButton", "CREDITS", () => Dialogs.Credits(Shell))).M(0, 12));
+                        (upd != null ? Ui.Btn("SmallButton", "UPDATE NOW", () => Shell.UpdateLauncher()) : Ui.Btn("SmallButton", "CHECK FOR UPDATES", async () =>
+                        {
+                            await S.CheckLauncherUpdate();
+                            S.Toast(S.LauncherUpdate != null ? $"Launcher {S.LauncherUpdate.Version} is out." : "You have the newest launcher.");
+                        })).M(0, 0, 8, 8),
+                        Ui.Btn("SmallButton", "WEBSITE", () => S.OpenUrl(Ui.Site)).M(0, 0, 8, 8),
+                        Ui.Btn("SmallButton", "DISCORD SERVER", () => S.OpenUrl(S.Invite)).M(0, 0, 8, 8),
+                        Ui.Btn("SmallButton", "OPEN LOG FOLDER", () => Process.Start("explorer.exe", $"\"{Paths.Data}\"")).M(0, 0, 8, 8),
+                        Ui.Btn("SmallButton", "CREDITS", () => Dialogs.Credits(Shell)).M(0, 0, 8, 8),
+                    },
+                });
             col2.Children.Add(Section("About", about), entering, 180);
             // The columns scroll under the fixed header.
             root.Children.Add(new ScrollViewer { Content = cols, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -163,15 +172,15 @@ namespace ParasiteGames.Launcher.UI
         static Border Section(string title, params UIElement[] rows)
         {
             var sp = new StackPanel();
-            sp.Children.Add(Ui.Label(title, Ui.Soft).M(0, 0, 0, 12));
+            sp.Children.Add(Ui.Eyebrow(title).M(0, 0, 0, 14));
             for (var i = 0; i < rows.Length; i++)
             {
                 if (rows[i] == null) continue;
-                if (i > 0) sp.Children.Add(new Border { Height = 1, Background = Ui.B("#241C1C"), Margin = new Thickness(0, 12, 0, 12) });
+                if (i > 0) sp.Children.Add(Ui.Divider(12, 12));
                 sp.Children.Add(rows[i]);
             }
-            var card = Ui.Card(sp, new Thickness(22, 18, 22, 20));
-            card.Margin = new Thickness(0, 0, 0, 16);
+            var card = Ui.Card(sp, new Thickness(24, 20, 24, 22));
+            card.Margin = new Thickness(0, 0, 0, 18);
             return card;
         }
 

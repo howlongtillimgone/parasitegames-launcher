@@ -143,7 +143,9 @@ namespace ParasiteGames.Launcher.Core
             var sb = new StringBuilder();
             void Walk(DependencyObject o)
             {
-                if (o is System.Windows.Controls.TextBlock tb) sb.Append(tb.Text).Append('\n');
+                // (formatted text, like the news and the story, is made of several pieces: read them all)
+                if (o is System.Windows.Controls.TextBlock tb)
+                    sb.Append(tb.Inlines.Count > 1 || string.IsNullOrEmpty(tb.Text) ? new System.Windows.Documents.TextRange(tb.ContentStart, tb.ContentEnd).Text : tb.Text).Append('\n');
                 for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Walk(VisualTreeHelper.GetChild(o, i));
             }
             Walk(root);
@@ -159,6 +161,19 @@ namespace ParasiteGames.Launcher.Core
             if (!(FindButton(w, name) is System.Windows.Controls.Button b)) return false;
             b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             return true;
+        }
+
+        // Depth-first search of the visual tree for any element whose AutomationProperties.Name matches (1.8: cards).
+        static DependencyObject FindByName(DependencyObject root, string name)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var c = VisualTreeHelper.GetChild(root, i);
+                if (System.Windows.Automation.AutomationProperties.GetName(c) == name) return c;
+                var r = FindByName(c, name);
+                if (r != null) return r;
+            }
+            return null;
         }
 
         // Depth-first search of the visual tree for a Button whose AutomationProperties.Name matches.
@@ -204,6 +219,8 @@ namespace ParasiteGames.Launcher.Core
                 var bt = s.FindFamily("blackthorn");
                 Step("one card per game: Blackthorn's Roblox preview, PC and Xbox test builds together", s.Families.Count == 2 && bt?.Editions.Count == 3,
                      string.Join(", ", s.Families.Select(f => $"{f.Key} ({string.Join(" + ", f.Editions.Select(x => x.Entry.Edition))})")));
+                Step("1.8 catalog: Blackthorn first, RNG Quest paused (being rebuilt)", s.Families[0].Key == "blackthorn" && s.FindFamily("rngquest")?.Paused == true && s.RngQuestPaused,
+                     string.Join(", ", s.Families.Select(f => f.Key + (f.Paused ? " (paused)" : ""))));
                 Sound.Enabled = true; Sound.Volume = 0; Sound.UiSounds = false;   // (the music plays at volume 0: nothing is heard)
                 Step("sounds: the UI sounds and both themes are there and load", Sound.CheckFiles() == null, Sound.CheckFiles());
 
@@ -213,6 +230,10 @@ namespace ParasiteGames.Launcher.Core
                 await Settle(1400);
                 Shot("01_home");
                 Step("home shows a featured game with its button", w.Current.Key == "home", w.Current.Key);
+                var homeGame = (w.Current as HomePage)?.FeaturedGame;
+                Step("1.8 home: the \"what's coming\" strip, with a link to the roadmap", FindButton(w, "Roadmap") != null, null);
+                Step("1.8 home: opens on Blackthorn, in its look (smoke and veins) and with its music", homeGame?.Key.StartsWith("blackthorn") == true
+                     && w.Current.Theme == "horror" && w.Current.Veins > 0 && Sound.Track == "blackthorn", $"{homeGame?.Key}; {w.Current.Theme}, veins {w.Current.Veins}; {Sound.Track}");
                 var rq = s.Find("rngquest");
                 Step("Roblox API: RNG Quest's details", rq.Roblox != null && rq.Roblox.Visits > 0 && rq.Roblox.Thumbnails.Count > 0,
                      rq.Roblox == null ? "none" : $"{rq.Roblox.Name}: {rq.Roblox.Playing} playing, {rq.Roblox.Visits} visits, {rq.Roblox.Thumbnails.Count} pictures, video {rq.HasVideo}");
@@ -225,12 +246,16 @@ namespace ParasiteGames.Launcher.Core
                 w.Navigate("library");
                 await Settle();
                 Shot("02_library");
+                Step("1.8 library: the coming-soon cards (Chapter Four, RNG Quest's rebuild, PATHOGEN)", FindByName(w, "The Last Patient") != null && FindByName(w, "PATHOGEN") != null
+                     && Studio.Soon.Length == 3, null);
                 w.OpenGame("rngquest");
                 await Settle(1300);
                 Shot("03_game_rngquest");
                 Step("RNG Quest's page: PLAY", Primary("rngquest") == "PLAY", Primary("rngquest"));
                 Step("RNG Quest's page: the bright gold look and its own music", w.Current.Theme == "gold" && Sound.Track == "rngquest" && Sound.TrackLoaded,
                      $"{w.Current.Theme}; {Sound.Track}, loaded {Sound.TrackLoaded} {Sound.Problem}");
+                Step("1.8 RNG Quest's page: says it's being rebuilt, no CODES tab, leaderboards still there", Texts(w).Contains("BEING REBUILT")
+                     && FindButton(w, "CODES") == null && FindButton(w, "LEADERBOARDS") != null && FindButton(w, "YOU") != null, null);
                 w.OpenGame("rngquest", "gallery");
                 await Settle(1500);
                 Shot("04_game_rngquest_gallery");
@@ -240,11 +265,17 @@ namespace ParasiteGames.Launcher.Core
                 Step("news: updates, announcements and sneak peeks", s.News.Count >= 5 && s.News.Any(n => n.Kind == "update") && s.News.Any(n => n.Kind == "announcement"),
                      string.Join(", ", s.News.GroupBy(n => n.Kind).Select(g => $"{g.Count()} {g.Key}")));
                 Step("news: no test-build notes while signed out", s.News.All(n => n.Kind != "build"), null);
+                Step("1.8 news: pills for every source, Blackthorn first and Studio last", FindButton(w, "Blackthorn") != null && FindButton(w, "Studio") != null
+                     && FindButton(w, "Launcher") != null, null);
                 w.Navigate("community");
                 await Settle(1200);
                 Shot("06_community");
-                Step("community: counts, events, drops, challenge", s.Community != null && s.Community.Members > 0 && s.Community.Events.Count > 0 && s.Community.Drops.Count > 0 && s.Community.Challenge != null,
-                     s.Community == null ? "none" : $"{s.Community.Members} members, {s.Community.Online} online, {s.Community.Events.Count} events, {s.Community.Drops.Count} drops");
+                Step("community: counts and events", s.Community != null && s.Community.Members > 0 && s.Community.Events.Count > 0,
+                     s.Community == null ? "none" : $"{s.Community.Members} members, {s.Community.Online} online, {s.Community.Events.Count} events");
+                var projects = s.Roadmap?.Obj("studio")?.Arr("projects");
+                Step("1.8 community: the studio roadmap and the showcase, in the studio's look (no world boss)", projects?.Count > 0 && s.Showcase?.Arr("items").Count > 0
+                     && w.Current.Theme == "horror" && Texts(w).Contains("WHAT'S COMING, AND WHEN") && !Texts(w).Contains("world boss"),
+                     $"{projects?.Count} projects, {s.Showcase?.Arr("items").Count} pictures, {w.Current.Theme}");
                 w.Navigate("settings");
                 await Settle();
                 Shot("07_settings");
@@ -264,6 +295,26 @@ namespace ParasiteGames.Launcher.Core
                 w.OpenGame("blackthorn");
                 await Settle(1400);
                 Shot("08a_blackthorn_roblox");
+                Step("1.8 Blackthorn's page: the website's showcase tabs (features, chapters, music, FAQ)", FindButton(w, "FEATURES") != null && FindButton(w, "CHAPTERS") != null
+                     && FindButton(w, "MUSIC") != null && FindButton(w, "FAQ") != null, null);
+                w.OpenGame("blackthorn-roblox", "features");
+                await Settle(900);
+                Shot("08c_blackthorn_features");
+                var featuresOk = Texts(w).Contains("THE CASE BOARD");
+                w.OpenGame("blackthorn-roblox", "chapters");
+                await Settle(900);
+                Shot("08d_blackthorn_chapters");
+                var chaptersOk = FindByName(w, "Chapter Four: The Last Patient") != null && Texts(w).Contains("THE LAST PATIENT");
+                w.OpenGame("blackthorn-roblox", "music");
+                await Settle(700);
+                Shot("08e_blackthorn_music");
+                var musicOk = FindButton(w, "Play Ward C") != null && Studio.Tracks.Length == 6;
+                w.OpenGame("blackthorn-roblox", "faq");
+                await Settle(600);
+                Step("1.8 Blackthorn's tabs show the features, the four chapters, the soundtrack and the questions",
+                     featuresOk && chaptersOk && musicOk && Texts(w).Contains("How scary is it?"), $"features {featuresOk}, chapters {chaptersOk}, music {musicOk}");
+                w.OpenGame("blackthorn-roblox");
+                await Settle(500);
                 Step("Blackthorn's page opens on the Roblox preview for someone signed out", PageKey() == "blackthorn-roblox" && Primary("blackthorn-roblox") == "PLAY", PageKey());
                 Step("Blackthorn's page: the horror look and its own music", w.Current.Theme == "horror" && Sound.Track == "blackthorn" && Sound.TrackLoaded,
                      $"{w.Current.Theme}; {Sound.Track}, loaded {Sound.TrackLoaded} {Sound.Problem}");
@@ -424,8 +475,22 @@ namespace ParasiteGames.Launcher.Core
 
                 // ---- playtime ----
                 // Proves: minutes played are reported to the bot and the queue of unsent playtime empties.
-                await s.SendPlaytime(inst?.Version ?? "1.0.11.0", 42);
+                await s.SendPlaytime(inst?.Version ?? "1.0.11.0", 42, 25, 180);   // (1.8: with 25 logged stutters, the worst 180 ms)
                 Step("playtime counted", s.MyPlaytime.Long("total") >= 42 && s.Settings.PendingPlaytime.Count == 0, Json.Write(s.MyPlaytime));
+
+                // ---- 1.8: who's playing now (the heartbeat a running test build sends, and the list) ----
+                var pv = inst?.Version ?? "1.0.11.0";
+                await s.Api.Post("/launcher/playing", new Dictionary<string, object> { ["game"] = "blackthorn-pc", ["version"] = pv, ["platform"] = "pc", ["share"] = true });
+                await s.LoadPlaying();
+                Step("1.8 playing now: a tester in a test build is on the list, with their name", s.PlayingCount >= 1 && s.Playing.Arr("players").Any(p => p.Bool("me")),
+                     s.Playing == null ? "none" : $"{s.PlayingCount} playing");
+                w.OpenGame("blackthorn-pc");
+                await Settle(900);
+                Shot("20b_playing_now");
+                var playingShown = Texts(w).Contains("Playing now: You");
+                await s.Api.Post("/launcher/playing", new Dictionary<string, object> { ["stop"] = true });
+                await s.LoadPlaying();
+                Step("1.8 playing now: shown on Blackthorn's page, and off the list when they stop", playingShown && s.PlayingCount == 0, $"shown {playingShown}, then {s.PlayingCount}");
 
                 // ---- every build, and the nightly channel ----
                 // Proves: testers see only releases, the nightly group also sees pre-releases, and the nightly switch makes the newest nightly the "latest".
@@ -435,6 +500,14 @@ namespace ParasiteGames.Launcher.Core
                 var asTester = await s.ListBuilds(pc);
                 await Admin(Set("identity", "staff"));
                 await s.CheckMe();
+                // 1.8: build health, for staff
+                var hl = await s.BuildHealth();
+                Step("1.8 build health: staff get each build's numbers (testers, hours, crashes, bugs, stutters, feedback)", hl?.Arr("rows").Count > 0 && hl.Str("newest") != null,
+                     hl == null ? "none" : Json.Write(hl.Arr("rows").FirstOrDefault()));
+                w.OpenGame("blackthorn-pc", "health");
+                await Settle(1800);
+                Shot("14b_build_health");
+                Step("1.8 HEALTH tab: on Blackthorn's test build, for staff", (w.Current as GamePage)?.Tab == "health" && Texts(w).Contains("frames over 48 ms"), (w.Current as GamePage)?.Tab);
                 var asStaff = await s.ListBuilds(pc);
                 Step("build list: testers see releases, the nightly group sees nightlies too",
                      asTester?.Count == 1 && asStaff?.Count == 2 && asStaff[0].Nightly && s.NightlyAllowed, $"tester {asTester?.Count}, staff {asStaff?.Count}");
@@ -444,6 +517,8 @@ namespace ParasiteGames.Launcher.Core
                 s.Settings.Nightly = false;
                 await Admin(Set("identity", "tester", "releases", relNow));
                 await s.CheckMe();
+                await Settle(500);
+                Step("1.8 build health: not for testers", await s.BuildHealth() == null && FindButton(w, "HEALTH") == null, null);
 
                 // ---- a new build downloads by itself in the background ----
                 // Proves: when a newer build appears, the launcher fetches it ahead of time so pressing Update only has to install. Skipped by noinstall.
@@ -640,15 +715,14 @@ namespace ParasiteGames.Launcher.Core
                 s.Settings.SeenCodes.Clear();
                 s.Settings.CodesPrimed = false;
                 s.AlertLog.Clear();
-                await s.CheckAlerts(codesNow: true);   // (the first look only learns the codes that are there)
-                Step("alerts: the codes already there don't alert", s.Settings.SeenCodes.Count == 2 && !s.AlertLog.Any(a => a.Contains("code")), string.Join(", ", s.Settings.SeenCodes));
-                s.Settings.SeenCodes.RemoveAt(0);
                 await s.CheckAlerts(codesNow: true);
-                Step("alerts: a new code alerts", s.AlertLog.Any(a => a.StartsWith("New RNG Quest code")), string.Join(" | ", s.AlertLog));
+                Step("1.8 alerts: RNG Quest is paused, so no codes are fetched or alerted", s.Settings.SeenCodes.Count == 0 && !s.AlertLog.Any(a => a.Contains("code")),
+                     string.Join(" | ", s.AlertLog));
                 var nextBoss = s.Community.Boss.FirstOrDefault(b => b.At > DateTime.Now)?.At ?? CommunityInfo.BossFrom(DateTime.UtcNow, 1)[0].At;
                 s.Clock = () => nextBoss.AddMinutes(-3);
                 await s.CheckAlerts();
-                Step("alerts: world boss 3 minutes away", s.AlertLog.Any(a => a.Contains("world boss") || a.Contains("World boss")), string.Join(" | ", s.AlertLog));
+                Step("1.8 alerts: no world boss alert while RNG Quest is paused", !s.AlertLog.Any(a => a.Contains("world boss") || a.Contains("World boss")),
+                     string.Join(" | ", s.AlertLog));
                 var ev = s.Community.Events.FirstOrDefault();
                 if (ev != null)
                 {
@@ -664,7 +738,8 @@ namespace ParasiteGames.Launcher.Core
                 s.Clock = () => DateTime.Now;
                 w.OpenGame("rngquest", "codes");
                 await Settle(1200);
-                Shot("21_rngquest_codes");
+                Step("1.8 RNG Quest's page: asked for CODES while paused, it opens the overview", PageKey() == "rngquest" && (w.Current as GamePage)?.Tab == "overview",
+                     (w.Current as GamePage)?.Tab);
                 var boards = await s.RngQuestBoards();
                 Step("RNG Quest hub: this week's and the season's boards", boards.Arr("week").Count > 0 && boards.Arr("season").Count > 0, boards.Arr("week").Count);
                 w.OpenGame("rngquest", "boards");
@@ -705,6 +780,14 @@ namespace ParasiteGames.Launcher.Core
                      $"{toProfile} {w.Current?.Key}");
                 Shot("23_profile");
                 if (FindScroll(w.Current) is System.Windows.Controls.ScrollViewer sv) { sv.ScrollToEnd(); await Settle(400); Shot("23b_profile_achievements"); sv.ScrollToHome(); }
+
+                // 1.8: the STORY tab follows the same save: Chapter One (finished) can be read, Chapter Two (only reached) stays hidden
+                w.OpenGame("blackthorn-roblox", "story");
+                await Settle(800);
+                Shot("23c_story");
+                var storyText = Texts(w);
+                Step("1.8 STORY tab: follows the save (Chapter One readable, Chapter Two hidden until finished)", storyText.Contains("The fire was a lie")
+                     && storyText.Contains("Finish Chapter Two to read it here.") && !storyText.Contains("Nobody left."), null);
 
                 // ---- 1.6: achievements on Discord, the bug reporter, the inbox, taskbar requests, controller mode ----
                 // Proves: the save's achievements reach the bot; a bug report with a picture is filed and tracked; every
@@ -748,6 +831,17 @@ namespace ParasiteGames.Launcher.Core
                 await s.LoadMyBugs();
                 Step("1.6 bug report: tracked, under your bug reports", s.MyBugs?.Any(b => b.Str("title") == "Self-test: the Ward C door" && b.Str("status") == "open") == true,
                      s.MyBugs?.Count);
+                // 1.8: the testers' hub: the report is a known issue for every tester, marked as the player's own
+                var knownIssues = await s.KnownIssues();
+                Step("1.8 known issues: open reports for testers (the bot's /launcher/bugs/known)", knownIssues?.Arr("issues").Any(i => i.Str("title") == "Self-test: the Ward C door" && i.Bool("mine")) == true,
+                     knownIssues == null ? "none" : $"{knownIssues.Long("count")} open");
+                w.OpenGame("blackthorn-pc", "testing");
+                await Settle(2200);
+                Shot("25b_testing_hub");
+                var hubText = Texts(w);
+                Step("1.8 TESTING tab: what's new, the known issues (yours marked) and the tester board", PageKey() == "blackthorn-pc" && (w.Current as GamePage)?.Tab == "testing"
+                     && hubText.Contains("Self-test: the Ward C door") && hubText.Contains("Yours") && hubText.Contains("points this month") && FindButton(w, "REPORT A BUG") != null,
+                     (w.Current as GamePage)?.Tab);
 
                 var notes = 0;
                 Action<string, string> countNotes = (t, x) => notes++;
@@ -814,11 +908,18 @@ namespace ParasiteGames.Launcher.Core
                 w.SetBigScreen(false);
                 await Settle(600);
                 Step("1.6 big screen: off again, back as it was", !w.BigScreen && w.Root.LayoutTransform == Transform.Identity, w.ActualWidth);
+                {   // 1.8: the start-up screen, for its picture (with motion off it shows its finished look at once; it clears itself after about 2.7 s)
+                    w.Splash();
+                    await Settle(2000);
+                    Shot("29_startup");
+                    await Settle(1300);
+                }
 
                 // taskbar tasks and desktop shortcuts: "--open what", directly and handed over by a second start
                 await w.OpenRequest("codes");
                 await Settle(900);
-                Step("1.6 taskbar: RNG Quest codes opens the codes", PageKey() == "rngquest" && (w.Current as GamePage)?.Tab == "codes", (w.Current as GamePage)?.Tab);
+                Step("1.8 taskbar: an old \"codes\" shortcut opens RNG Quest's page (no codes while it's paused)", PageKey() == "rngquest" && (w.Current as GamePage)?.Tab == "overview",
+                     (w.Current as GamePage)?.Tab);
                 PlayRequest.Put("open:inbox");
                 w.TakePlayRequest();
                 await Settle(900);

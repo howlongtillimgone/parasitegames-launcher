@@ -52,6 +52,26 @@ namespace ParasiteGames.Launcher.Core
         /// <summary>How long the session has run, in whole minutes.</summary>
         public int Minutes => (int)Math.Round((DateTime.Now - Started).TotalMinutes);
 
+        /// <summary>1.8: the stutters the game logged this session ("[Hitch] 83 ms ..." lines in Player.log; the game logs at most one
+        /// a second after a burst of five) and the worst one in milliseconds. Read right after the game ends; (0, 0) if there's no log.</summary>
+        public (int count, int worstMs) Stutters()
+        {
+            try
+            {
+                if (!File.Exists(PlayerLog)) return (0, 0);
+                int n = 0, worst = 0;
+                foreach (var line in File.ReadLines(PlayerLog))
+                {
+                    if (!line.StartsWith("[Hitch] ")) continue;
+                    n++;
+                    var end = line.IndexOf(" ms", 8, StringComparison.Ordinal);
+                    if (end > 8 && int.TryParse(line.Substring(8, end - 8), out var ms) && ms > worst) worst = ms;
+                }
+                return (n, worst);
+            }
+            catch (Exception) { return (0, 0); }
+        }
+
         string CrashRoot => Path.Combine(Path.GetTempPath(), company, product, "Crashes");
         /// <summary>Unity's own log of the last run (it is overwritten at every start, so it must be read right after the game ends).</summary>
         public string PlayerLog => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow", company, product, "Player.log");

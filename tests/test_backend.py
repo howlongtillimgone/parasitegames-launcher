@@ -859,6 +859,15 @@ async def test_crash(request):
     raise RuntimeError("a pretend crash, for the error answer")
 
 
+async def test_site_roadmap(request):
+    """The website's roadmap route (site_api.py lives in the bot, not in launcher_api): the bot's real studio roadmap file."""
+    import roadmap as rm
+    return web.json_response({"studio": rm.public_studio(), "sections": []})
+
+
+# (The showcase and the public profiles are the bot's own routes, already in launcher_api's app, with the test data.)
+
+
 async def flusher():
     while True:
         await asyncio.sleep(2)
@@ -876,6 +885,8 @@ async def main():
     app.router.add_get("/launcher/test/pic.png", test_picture)
     app.router.add_post("/launcher/test/ops", test_ops)
     app.router.add_get("/launcher/test/crash", test_crash)
+    app.router.add_get("/launcher/site/roadmap", test_site_roadmap)
+
     await api.web_server(app, "127.0.0.1", args.port)
     await start_fake_xbox(args.port - 1)
     print(f"test backend ready on {PUBLIC} (data in {WORK / 'data'})", flush=True)

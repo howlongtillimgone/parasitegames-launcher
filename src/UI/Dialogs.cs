@@ -19,14 +19,14 @@ namespace ParasiteGames.Launcher.UI
         static Border Frame(string accent, params UIElement[] kids)
         {
             var sp = Ui.Stack(kids);
-            var card = Ui.Card(sp, new Thickness(30, 26, 30, 26), "#F7171212");
+            var card = Ui.Card(sp, new Thickness(32, 28, 32, 28), "#FA181214", Ui.RL);
             card.Width = 640;
-            card.BorderBrush = Ui.B("#4A2A28");
+            card.BorderBrush = Ui.B(Ui.Line2);
             card.HorizontalAlignment = HorizontalAlignment.Center;
             card.VerticalAlignment = VerticalAlignment.Center;
             card.Effect = Ui.Shadow(40, 0.8);
             // Inserted at the top after the card is built, so callers only pass the body.
-            sp.Children.Insert(0, new Border { Height = 3, Width = 52, Background = Ui.B(accent), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) });
+            sp.Children.Insert(0, new Border { Height = 3, Width = 52, CornerRadius = new CornerRadius(1.5), Background = Ui.B(accent), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 18) });
             return card;
         }
 
@@ -94,7 +94,7 @@ namespace ParasiteGames.Launcher.UI
                     row.Children.Add(Ui.Stack(Ui.T(string.IsNullOrEmpty(c.Str("name")) ? h : c.Str("name"), 15, Ui.Text, Ui.Oswald), Ui.T(h, 12, Ui.Dim)));
                     saved.Children.Add(row);
                 }
-                saved.Children.Add(new Border { Height = 1, Background = Ui.B("#2A2020"), Margin = new Thickness(0, 8, 0, 16) });
+                saved.Children.Add(Ui.Divider(8, 16));
             }
             DrawSaved();
 
@@ -160,7 +160,7 @@ namespace ParasiteGames.Launcher.UI
 
             UIElement Step(int n, string title, string text, params UIElement[] more)
             {
-                var badge = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = Ui.B("#2A1C1C"), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top,
+                var badge = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = Ui.B(Ui.Panel2), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top,
                                          Child = new TextBlock { Text = n.ToString(), FontWeight = FontWeights.Bold, Foreground = Ui.B("#FFFFFF"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
                 var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
                 DockPanel.SetDock(badge, Dock.Left);
@@ -170,7 +170,7 @@ namespace ParasiteGames.Launcher.UI
                 return dock;
             }
 
-            var card = Frame("#3AA55D",
+            var card = Frame(Ui.Green,
                 Ui.Heading(adding ? "Set up your Xbox" : "Your Xbox", 30),
                 Ui.T($"{name}'s Xbox test build installs on your own Xbox in Developer Mode, from this PC, over your home network.", 13.5, Ui.Soft, wrap: true).M(0, 6, 0, 18),
                 saved,
@@ -255,7 +255,8 @@ namespace ParasiteGames.Launcher.UI
         {
             var s = w.State;
             if (s.Api.Token == null) { s.Toast("Sign in with Discord to send a bug report: you'll hear when it's fixed."); w.OpenAccountMenu(); return; }
-            var d = new BugDraft { Game = g ?? s.Games.FirstOrDefault(x => x.Entry.IsPc && PcGames.Detect(x.Entry.Install) != null) ?? s.Games.First(), WithLog = true };
+            // (with nothing installed: the first game that isn't paused, so a report doesn't land on RNG Quest while it's being rebuilt)
+            var d = new BugDraft { Game = g ?? s.Games.FirstOrDefault(x => x.Entry.IsPc && PcGames.Detect(x.Entry.Install) != null) ?? s.Games.FirstOrDefault(x => !x.Entry.Paused) ?? s.Games.First(), WithLog = true };
             var title = Line("What's wrong, in a few words", "");
             title.MaxLength = 90;
             var what = Field("What happened?", 1800, 96);
@@ -306,7 +307,7 @@ namespace ParasiteGames.Launcher.UI
                 {
                     var img = new Image { Source = p.Thumb, Stretch = System.Windows.Media.Stretch.UniformToFill, Width = 128, Height = 72 };
                     var cell = new Grid { Width = 128, Height = 72, Margin = new Thickness(0, 0, 8, 8), ClipToBounds = true };
-                    cell.Children.Add(new Border { CornerRadius = new CornerRadius(4), Child = img, BorderBrush = Ui.B("#3A2A2A"), BorderThickness = new Thickness(1) });
+                    cell.Children.Add(new Border { CornerRadius = new CornerRadius(Ui.RS), Child = img, BorderBrush = Ui.B(Ui.Line2), BorderThickness = new Thickness(1) });
                     var x = Ui.Btn("LinkButton", Ui.Glyph("\uE711", 10, "#FFFFFF"), () => { d.Pictures.Remove(p); ShowPictures(); }, "Take this picture off");
                     x.Width = 24; x.Height = 24;
                     x.Background = Ui.B("#C8000000");

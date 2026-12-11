@@ -68,7 +68,8 @@ namespace ParasiteGames.Launcher.Core
             if (s != null)
             {
                 Log.Write($"session ended: {g.Key} {s.Version}, {s.Minutes} min, exit {code}");
-                _ = SendPlaytime(s.Version, s.Minutes);
+                var (hitches, worst) = s.Stutters();
+                _ = SendPlaytime(s.Version, s.Minutes, hitches, worst);
                 var crash = s.Check(code);
                 if (crash != null) CrashCaught?.Invoke(g, crash);
                 else if (Settings.AskFeedback && s.Minutes >= FeedbackAfterMinutes) _ = OfferFeedback(g, s.Version);
@@ -77,6 +78,7 @@ namespace ParasiteGames.Launcher.Core
             Fire();
             UpdatePresence();
             MaybePredownload();
+            _ = PlayingBeat();   // (1.8: off the "playing now" list)
         }
 
         /// <summary>Shows the feedback form unless they have already answered for this build.</summary>
@@ -123,10 +125,12 @@ namespace ParasiteGames.Launcher.Core
 
         /// <summary>Queues a finished session and tries to send the queue. The queue is saved in settings first, so
         /// minutes played offline (or when the launcher closes mid-send) aren't lost.</summary>
-        public async Task SendPlaytime(string version, int minutes)
+        public async Task SendPlaytime(string version, int minutes, int hitches = 0, int worstMs = 0)
         {
             if (minutes <= 0 || string.IsNullOrEmpty(version)) return;
-            Settings.PendingPlaytime.Add(new Dictionary<string, object> { ["version"] = version, ["minutes"] = minutes });
+            var item = new Dictionary<string, object> { ["version"] = version, ["minutes"] = minutes };
+            if (hitches > 0) { item["hitches"] = hitches; item["worst_ms"] = worstMs; }   // (1.8: for build health's stutters an hour)
+            Settings.PendingPlaytime.Add(item);
             Settings.Save();
             await FlushPlaytime();
         }
@@ -291,6 +295,85 @@ namespace ParasiteGames.Launcher.Core
         public async Task<Dictionary<string, object>> RngQuestCodes() { var r = await Api.Get("/launcher/rngquest/codes"); return r.Ok ? r.Data : null; }
         /// <summary>RNG Quest's live drops and weekly challenge boards, or null on failure.</summary>
         public async Task<Dictionary<string, object>> RngQuestBoards() { var r = await Api.Get("/launcher/rngquest/boards"); return r.Ok ? r.Data : null; }
+
+        // ===================================================================================== the studio roadmap and showcase (1.8)
+        /// <summary>The studio roadmap, the same one the website shows (/launcher/site/roadmap): "studio" has the projects and their
+        /// phases. Null until <see cref="LoadSiteExtras"/> has fetched it once.</summary>
+        public Dictionary<string, object> Roadmap;
+        /// <summary>The community showcase (/launcher/site/showcase): "items" (id, name, caption) and "channel". Null until fetched.</summary>
+        public Dictionary<string, object> Showcase;
+        /// <summary>When the roadmap and showcase were last fetched (they change rarely: at most every 5 minutes).</summary>
+        DateTime siteExtrasAt = DateTime.MinValue;
+
+        /// <summary>Fetches the roadmap and the showcase for the Community page, unless they were fetched in the last 5 minutes.
+        /// A failure keeps what was there.</summary>
+        public async Task LoadSiteExtras()
+        {
+            if (DateTime.UtcNow - siteExtrasAt < TimeSpan.FromMinutes(5) && Roadmap != null) return;
+            siteExtrasAt = DateTime.UtcNow;
+            var r = await Api.Get("/launcher/site/roadmap");
+            if (r.Ok) Roadmap = r.Data;
+            var s = await Api.Get("/launcher/site/showcase");
+            if (s.Ok) Showcase = s.Data;
+        }
+
+        // ===================================================================================== who's playing now (1.8)
+        /// <summary>Testers in a test build right now (/launcher/playing): "count" (everyone), "players" (name, game, platform,
+        /// version, since, me) for testers, only those who share it. Null until fetched or when it can't be.</summary>
+        public Dictionary<string, object> Playing;
+        /// <summary>How many testers are playing a test build now (0 when unknown).</summary>
+        public long PlayingCount => Playing?.Long("count") ?? 0;
+        bool beating;   // the last heartbeat said "playing" (so the next quiet one says "stop")
+
+        /// <summary>Tells the bot what this tester is playing (a PC build running, or the Xbox build), or that they've stopped.
+        /// Runs every 90 seconds and when a game starts or ends; then refreshes the list.</summary>
+        public async Task PlayingBeat()
+        {
+            if (Api.Token == null) return;
+            Dictionary<string, object> body = null;
+            if (Running != null && RunningGame != null && Find(RunningGame) is Game g && g.Entry.TestersOnly)
+                body = new Dictionary<string, object> { ["game"] = g.Key, ["version"] = Session?.Version ?? "", ["platform"] = "pc" };
+            else if (XboxRunning && XboxInstalled != null && Games.FirstOrDefault(x => x.Entry.IsXbox) is Game xg)
+                body = new Dictionary<string, object> { ["game"] = xg.Key, ["version"] = XboxInstalled.Version ?? "", ["platform"] = "xbox" };
+            if (body != null) { body["share"] = Settings.SharePlaying; await Api.Post("/launcher/playing", body); beating = true; }
+            else if (beating) { await Api.Post("/launcher/playing", new Dictionary<string, object> { ["stop"] = true }); beating = false; }
+            await LoadPlaying();
+        }
+
+        /// <summary>Fetches who's playing now; redraws the pages when it changed.</summary>
+        public async Task LoadPlaying()
+        {
+            var r = await Api.Get("/launcher/playing");
+            if (!r.Ok) return;
+            var before = Playing == null ? null : Json.Write(Playing.Arr("players").Select(p => p.Str("name") + p.Str("platform")).ToList()) + Playing.Long("count");
+            Playing = r.Data;
+            var after = Json.Write(Playing.Arr("players").Select(p => p.Str("name") + p.Str("platform")).ToList()) + Playing.Long("count");
+            if (before != after) Fire();
+        }
+
+        // ===================================================================================== build health (1.8, staff)
+        /// <summary>Each build's numbers for staff (/launcher/admin/health): "rows" (version, downloads, players, hours, crashes,
+        /// bugs, bugs_open, stutters_per_hour, worst_ms, feedback, fun, scary, ran), "newest", "have" and "behind" (names), "testers".
+        /// Null for anyone who isn't staff, or when it can't be fetched.</summary>
+        public async Task<Dictionary<string, object>> BuildHealth() { var r = await Api.Get("/launcher/admin/health"); return r.Ok ? r.Data : null; }
+
+        // ===================================================================================== the testers' hub (1.8)
+        /// <summary>The known issues: every bug report still open or confirmed ("issues": title, status, label, url, mine), testers
+        /// only. Null when it can't be fetched (signed out, not a tester, offline).</summary>
+        public async Task<Dictionary<string, object>> KnownIssues() { var r = await Api.Get("/launcher/bugs/known"); return r.Ok ? r.Data : null; }
+
+        /// <summary>The tester board the website shows: testers with a public profile, by points this month (name, tester_points).</summary>
+        public async Task<List<Dictionary<string, object>>> TesterBoard()
+        {
+            var r = await Api.Get("/launcher/site/profiles");
+            return r.Ok ? r.Data.Arr("testers") : null;
+        }
+
+        /// <summary>RNG Quest is paused (1.8: being rebuilt; the catalog says "paused"): no world boss alerts, no codes.</summary>
+        public bool RngQuestPaused => Find("rngquest")?.Entry.Paused ?? false;
+
+        /// <summary>A showcase picture's address on the bot.</summary>
+        public string ShowcasePicture(string id) => $"{Api.Base}/launcher/site/showcase/img/{Uri.EscapeDataString(id ?? "")}.jpg";
 
         // ===================================================================================== the Discord status
         /// <summary>Sets the Discord status line shown while browsing (for example the page name).</summary>

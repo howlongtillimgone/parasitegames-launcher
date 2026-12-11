@@ -2,16 +2,6 @@
   "_about": "The launcher's game list. Lives at the top of the private releases repo as catalog.json (tools/publish.ps1 -What catalog uploads it); the bot reads it every 5 minutes. Roblox games need only their universe and place ids: everything else (name, description, players, pictures) comes from Roblox's API. PC games name the release tag prefix and how their Inno Setup installer is found once installed.",
   "games": [
     {
-      "key": "rngquest",
-      "name": "RNG Quest",
-      "type": "roblox",
-      "universe": 10767876958,
-      "place": 106640367369716,
-      "accent": "#d4a52c",
-      "tagline": "Being rebuilt from scratch, back in spring 2027.",
-      "subtitle": "Original still playable"
-    },
-    {
       "key": "blackthorn-roblox",
       "name": "Blackthorn",
       "subtitle": "Roblox preview",
@@ -32,7 +22,11 @@
       "type": "pc",
       "testers_only": true,
       "tag_prefix": "blackthorn-pc-v",
-      "xbox": {"tag_prefix": "blackthorn-xbox-v", "identity": "Blackthorn", "name": "Xbox test build"},
+      "xbox": {
+        "tag_prefix": "blackthorn-xbox-v",
+        "identity": "Blackthorn",
+        "name": "Xbox test build"
+      },
       "accent": "#8a0f0c",
       "tagline": "Closed test. Confidential: please don't share it or post footage outside the server.",
       "install": {
@@ -73,6 +67,17 @@
         }
       ],
       "trailers": []
+    },
+    {
+      "key": "rngquest",
+      "name": "RNG Quest",
+      "type": "roblox",
+      "universe": 10767876958,
+      "place": 106640367369716,
+      "accent": "#d4a52c",
+      "tagline": "Being rebuilt from scratch, back in spring 2027.",
+      "subtitle": "Original still playable",
+      "paused": true
     }
   ]
 }

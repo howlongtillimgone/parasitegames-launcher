@@ -17,7 +17,7 @@ namespace ParasiteGames.Launcher.UI
 
         public override string Key => "inbox";
         public override double Darkness => 0.86;
-        public override double Veins => 0.25;
+        public override double Veins => 0;
 
         /// <summary>Redraw when an item arrives, is read or cleared, or quiet hours start or end.</summary>
         protected override string Signature()
@@ -42,7 +42,7 @@ namespace ParasiteGames.Launcher.UI
             if (S.UnreadInbox > 0) right.Children.Add(Ui.Btn("SmallButton", "MARK ALL READ", () => S.MarkInboxRead()).M(0, 0, 8, 0));
             if (items.Count > 0) right.Children.Add(Ui.Btn("SmallButton", "CLEAR", () => { if (S.AskYesNo == null || S.AskYesNo("Clear every notification?")) S.ClearInbox(); }));
             var root = new DockPanel();
-            var head = Header("Notifications", S.UnreadInbox > 0 ? $"{S.UnreadInbox} unread" : "Alerts, new builds, downloads and news, in one place", right);
+            var head = Header("Notifications", S.UnreadInbox > 0 ? $"{S.UnreadInbox} unread" : "Alerts, new builds, downloads and news, in one place", right, "Inbox");
             DockPanel.SetDock(head, Dock.Top);
             root.Children.Add(head);
             if (S.QuietNow)
@@ -54,13 +54,13 @@ namespace ParasiteGames.Launcher.UI
             }
             var list = new StackPanel();
             if (items.Count == 0)
-                list.Children.Add(Ui.T("Nothing yet. World boss alerts, new builds, finished downloads and news posts show up here.", 14.5, Ui.Soft, wrap: true));
+                list.Children.Add(Ui.T("Nothing yet. Event alerts, new builds, finished downloads and news posts show up here.", 14.5, Ui.Soft, wrap: true));
             string group = null;
             var n = 0;
             foreach (var i in items)
             {
                 var g = i.At.Date == DateTime.Today ? "Today" : i.At.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : "Earlier";
-                if (g != group) { group = g; list.Children.Add(Ui.Label(g).M(0, list.Children.Count == 0 ? 0 : 18, 0, 8)); }
+                if (g != group) { group = g; list.Children.Add(Ui.Eyebrow(g).M(0, list.Children.Count == 0 ? 0 : 20, 0, 10)); }
                 var row = Row(i);
                 list.Children.Add(row);
                 if (entering && n < 12) Ui.Enter(row, 30 * n++);
@@ -74,7 +74,7 @@ namespace ParasiteGames.Launcher.UI
         {
             var icon = new Border
             {
-                Width = 36, Height = 36, CornerRadius = new CornerRadius(18), Background = Ui.B("#1E1818"), Margin = new Thickness(0, 0, 14, 0),
+                Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = Ui.B(Ui.Panel2), Margin = new Thickness(0, 0, 14, 0),
                 Child = new TextBlock { Text = Icon(i.Kind), FontFamily = Ui.Icons, FontSize = 14, Foreground = Ui.B(Colour(i.Kind)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
             var dock = new DockPanel();
@@ -93,16 +93,16 @@ namespace ParasiteGames.Launcher.UI
                 DockPanel.SetDock(dot, Dock.Right);
                 dock.Children.Add(dot);
             }
-            dock.Children.Add(Ui.Stack(Ui.T(i.Title, 14, i.Read ? Ui.Soft : "#FFFFFF", bold: !i.Read, wrap: true),
+            dock.Children.Add(Ui.Stack(Ui.T(i.Title, 14.5, i.Read ? Ui.Soft : Ui.Text, bold: !i.Read, wrap: true),
                                        string.IsNullOrEmpty(i.Text) ? null : Ui.T(i.Text, 12.5, Ui.Dim, wrap: true).M(0, 2)));
             var card = new Border
             {
-                Child = dock, Padding = new Thickness(14, 12, 16, 12), Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand,
-                Background = Ui.B(i.Read ? "#99120E0E" : "#C81A1414"), BorderBrush = Ui.B(i.Read ? "#221A1A" : "#3A2A2A"), BorderThickness = new Thickness(1),
+                Child = dock, Padding = new Thickness(14, 12, 16, 12), Margin = new Thickness(0, 0, 0, 10), CornerRadius = new CornerRadius(Ui.RM - 2), Cursor = Cursors.Hand,
+                Background = Ui.B(i.Read ? "#B3140F11" : "#E6181214"), BorderBrush = Ui.B(i.Read ? Ui.Line : Ui.Line2), BorderThickness = new Thickness(1),
             };
             System.Windows.Automation.AutomationProperties.SetName(card, i.Title);
-            card.MouseEnter += (s, e) => card.BorderBrush = Ui.B("#5A3A3A");
-            card.MouseLeave += (s, e) => card.BorderBrush = Ui.B(i.Read ? "#221A1A" : "#3A2A2A");
+            card.MouseEnter += (s, e) => card.BorderBrush = Ui.B("#7A6A6C");
+            card.MouseLeave += (s, e) => card.BorderBrush = Ui.B(i.Read ? Ui.Line : Ui.Line2);
             card.MouseLeftButtonUp += (s, e) => { S.MarkInboxRead(i); Shell.OpenTarget(i.Page); };
             return card;
         }

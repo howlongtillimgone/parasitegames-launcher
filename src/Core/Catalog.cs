@@ -42,6 +42,9 @@ namespace ParasiteGames.Launcher.Core
         public long Universe, Place;
         /// <summary>Only people with the Blackthorn Tester role may install or play it (the bot checks).</summary>
         public bool TestersOnly;
+        /// <summary>1.8: the game is paused (RNG Quest, being rebuilt for spring 2027). Its live extras (codes, world boss
+        /// alerts) are hidden; taking "paused" out of the catalog brings them back, no new launcher needed.</summary>
+        public bool Paused;
         public InstallSpec Install;
         public XboxSpec Xbox;    // it also has Xbox test builds (installed on a Dev Mode Xbox from the Build tab)
         public List<MediaLink> Gallery = new List<MediaLink>();    // pictures in the repo (served by the bot), with captions
@@ -76,7 +79,7 @@ namespace ParasiteGames.Launcher.Core
                 Key = d.Str("key"), Name = d.Str("name", "?"), Subtitle = d.Str("subtitle"), Type = d.Str("type", "roblox"),
                 Accent = d.Str("accent", "#ba1c18"), Tagline = d.Str("tagline"), TagPrefix = d.Str("tag_prefix"),
                 Terms = d.Str("terms"), Universe = d.Long("universe"), Place = d.Long("place"), TestersOnly = d.Bool("testers_only"),
-                About = d.Str("about"), Video = d.Str("video"),
+                About = d.Str("about"), Video = d.Str("video"), Paused = d.Bool("paused"),
             };
             // A gallery item is either a plain string (a path or address) or an object with a caption.
             if (d.Get("gallery") is System.Collections.IEnumerable gal && !(d.Get("gallery") is string))

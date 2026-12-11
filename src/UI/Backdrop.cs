@@ -4,23 +4,24 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
-using System.Windows.Threading;
 using ParasiteGames.Launcher.Core;
 
-// Backdrop.cs: the animated picture that sits behind every page (one Backdrop in the main window; pages only
-// tell it what to show through Show / SetTheme / ShowVideo). It is a stack of layers in one Grid. From the back:
+// Backdrop.cs: the picture that sits behind every page (one Backdrop in the main window; pages only tell it what to
+// show through Show / SetTheme / ShowVideo). It is a stack of layers in one Grid. From the back:
 //   1. two pictures (a and b) that cross-fade, each with a slow zoom-and-drift (Ken Burns)
 //   2. an optional muted gameplay video
 //   3. a dimming layer and two dark gradients (left and bottom) that keep the words readable
-//   4. the theme's own effects: gold glow + sparkles (RNG Quest) or smoke + creeping veins (horror)
-//   5. a vignette and moving film grain on top.
-// Everything that moves checks "motion" (Settings > Reduce motion) and stands still when it is off.
+//   4. the theme's own touch: a warm glow from below (RNG Quest), or smoke and creeping veins (Blackthorn's own screens only)
+//   5. a soft vignette.
+// 1.8 (the website's calm look): no film grain, no flicker, no sparkles; smoke and veins only where a page asks for them
+// (Page.Veins), the way the website keeps them for the Blackthorn hero. Everything that moves checks "motion"
+// (Settings > Reduce motion) and stands still when it is off.
 namespace ParasiteGames.Launcher.UI
 {
     /// <summary>
-    /// The moving picture behind every page, in the Blackthorn loading screen's spirit: the art drifts and slowly zooms (Ken
-    /// Burns), smoke rolls along the floor in two layers, red veins creep in from the corners and pulse, the light flickers
-    /// now and then, and film grain sits over it all. Reduce motion (Settings) stills everything.
+    /// The picture behind every page: the art drifts and slowly zooms (Ken Burns) under a dark wash that keeps the cards
+    /// readable. On Blackthorn's own screens smoke rolls along the floor and red veins creep in from the corners. Reduce
+    /// motion (Settings) stills everything.
     /// </summary>
     public class Backdrop : Grid
     {
@@ -28,16 +29,14 @@ namespace ParasiteGames.Launcher.UI
         readonly Grid pictures = new Grid();
         readonly Image a = Pic(), b = Pic();
         bool aFront = true;   // which of a / b is the one on top now
-        readonly Rectangle dim = new Rectangle { Fill = Ui.B("#0B0909"), Opacity = 0.3 };   // its opacity is the page's "darkness"
-        readonly Rectangle smokeBack, smokeFront, grain;
+        readonly Rectangle dim = new Rectangle { Fill = Ui.B(Ui.Ink), Opacity = 0.3 };   // its opacity is the page's "darkness"
+        readonly Rectangle smokeBack, smokeFront;
         readonly Image veinsL, veinsR;
-        readonly ImageBrush grainBrush;
-        readonly DispatcherTimer grainTimer, flickerTimer;
         readonly Random rnd = new Random();
         bool motion = true;
         ImageSource current;      // the picture showing now (so asking for the same one again does nothing)
         string theme = "horror";  // "horror" or "gold"
-        readonly Canvas sparkles = new Canvas { IsHitTestVisible = false, Opacity = 0 };
+        double strength;          // the page's smoke-and-veins strength (Page.Veins), 0 = none
         readonly Rectangle warm = new Rectangle { IsHitTestVisible = false, Opacity = 0 };
         readonly MediaElement video = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, IsMuted = true,
                                                          Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
@@ -52,12 +51,12 @@ namespace ParasiteGames.Launcher.UI
             RenderTransform = new TransformGroup { Children = { new ScaleTransform(1.06, 1.06), new TranslateTransform() } },
         };
 
-        /// <summary>Builds all the layers (in drawing order, back to front) and the timers. Nothing moves until <see cref="SetMotion"/> runs on Loaded.</summary>
+        /// <summary>Builds all the layers (in drawing order, back to front). Nothing moves until <see cref="SetMotion"/> runs on Loaded.</summary>
         public Backdrop()
         {
             // Clip so the zoomed, drifting pictures never spill over the top bar.
             ClipToBounds = true;
-            Background = Ui.B("#0B0909");
+            Background = Ui.B(Ui.Ink);
             RenderOptions.SetBitmapScalingMode(a, BitmapScalingMode.HighQuality);
             RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality);
             pictures.Children.Add(a);
@@ -70,76 +69,62 @@ namespace ParasiteGames.Launcher.UI
             video.MediaFailed += (s, e) => Log.Write($"backdrop video: {e.ErrorException?.Message}");
             Children.Add(video);
             Children.Add(dim);
-            // RNG Quest's theme: a warm glow from below (instead of smoke and veins)
+            // RNG Quest's theme: a soft warm light from below
             warm.Fill = new RadialGradientBrush(new GradientStopCollection
             {
-                new GradientStop(Color.FromArgb(0x55, 0xE8, 0xA8, 0x30), 0), new GradientStop(Color.FromArgb(0x00, 0xE8, 0xA8, 0x30), 1),
+                new GradientStop(Color.FromArgb(0x40, 0xE8, 0xA8, 0x30), 0), new GradientStop(Color.FromArgb(0x00, 0xE8, 0xA8, 0x30), 1),
             }) { Center = new Point(0.7, 1.0), GradientOrigin = new Point(0.7, 1.0), RadiusX = 0.8, RadiusY = 0.7 };
             Children.Add(warm);
-            // darker to the left (where the words are) and at the bottom
+            // darker to the left (where the words are) and at the bottom, in the page's ink (11, 8, 9)
             Children.Add(new Rectangle
             {
                 Fill = new LinearGradientBrush(new GradientStopCollection
                 {
-                    new GradientStop(Color.FromArgb(0xEE, 11, 9, 9), 0), new GradientStop(Color.FromArgb(0xA8, 11, 9, 9), 0.38),
-                    new GradientStop(Color.FromArgb(0x26, 11, 9, 9), 0.78), new GradientStop(Color.FromArgb(0x10, 11, 9, 9), 1),
+                    new GradientStop(Color.FromArgb(0xEE, 11, 8, 9), 0), new GradientStop(Color.FromArgb(0xA8, 11, 8, 9), 0.38),
+                    new GradientStop(Color.FromArgb(0x26, 11, 8, 9), 0.78), new GradientStop(Color.FromArgb(0x10, 11, 8, 9), 1),
                 }, 0),
             });
             Children.Add(new Rectangle
             {
                 Fill = new LinearGradientBrush(new GradientStopCollection
                 {
-                    new GradientStop(Color.FromArgb(0xB0, 11, 9, 9), 0), new GradientStop(Color.FromArgb(0x00, 11, 9, 9), 0.18),
-                    new GradientStop(Color.FromArgb(0x00, 11, 9, 9), 0.42), new GradientStop(Color.FromArgb(0xF4, 11, 9, 9), 1),
+                    new GradientStop(Color.FromArgb(0xB0, 11, 8, 9), 0), new GradientStop(Color.FromArgb(0x00, 11, 8, 9), 0.18),
+                    new GradientStop(Color.FromArgb(0x00, 11, 8, 9), 0.42), new GradientStop(Color.FromArgb(0xF4, 11, 8, 9), 1),
                 }, 90),
             });
-            // Two smoke layers crossing at different speeds (70 s and 46 s per loop) give a bit of depth.
-            smokeBack = Smoke("smoke_back.png", 0.30, 70);
-            smokeFront = Smoke("smoke_front.png", 0.42, 46);
+            // Two smoke layers crossing at different speeds (70 s and 46 s per loop) give a bit of depth. Hidden until a page asks.
+            smokeBack = Smoke("smoke_back.png", 70);
+            smokeFront = Smoke("smoke_front.png", 46);
             Children.Add(smokeBack);
             Children.Add(smokeFront);
             // Veins from the bottom-left and top-right corners, pushed partly off-screen by negative margins.
-            veinsL = Veins("veins_left.png",HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(-150, 0, 0, -120));
+            veinsL = Veins("veins_left.png", HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(-150, 0, 0, -120));
             veinsR = Veins("veins_right.png", HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, -170, -170, 0));
             Children.Add(veinsL);
             Children.Add(veinsR);
-            Children.Add(sparkles);
-            // The sparkles are placed across the current width, so make them again when the window is resized.
-            SizeChanged += (s, e) => { if (theme == "gold") Sparkle(); };
-            // The vignette: clear in the middle, dark at the edges.
+            // A soft vignette: clear in the middle, a little darker at the edges.
             Children.Add(new Rectangle
             {
                 IsHitTestVisible = false,
                 Fill = new RadialGradientBrush(new GradientStopCollection
                 {
-                    new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.55), new GradientStop(Color.FromArgb(0xB8, 0, 0, 0), 1.0),
+                    new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.6), new GradientStop(Color.FromArgb(0x90, 0, 0, 0), 1.0),
                 }) { RadiusX = 0.75, RadiusY = 0.85 },
             });
-            // Film grain: a small tiled noise picture whose offset jumps to a random spot every 85 ms, which looks like moving grain.
-            grainBrush = new ImageBrush(Images.Bundled("grain.png")) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 256, 256), ViewportUnits = BrushMappingMode.Absolute };
-            grain = new Rectangle { Fill = grainBrush, Opacity = 0.075, IsHitTestVisible = false };
-            Children.Add(grain);
-
-            grainTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(85) };
-            grainTimer.Tick += (s, e) => grainBrush.Viewport = new Rect(-rnd.Next(256), -rnd.Next(256), 256, 256);
-            // The light flickers first after 9 s, then every 6-15 s at random (the next gap is picked on each tick).
-            flickerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-            flickerTimer.Tick += (s, e) => { Flicker(); flickerTimer.Interval = TimeSpan.FromSeconds(6 + rnd.Next(10)); };
-            // Start the moving parts when the window shows the backdrop, and stop the timers when it goes, so nothing keeps ticking.
+            // Start the moving parts when the window shows the backdrop.
             Loaded += (s, e) => SetMotion(Ui.Motion);
-            Unloaded += (s, e) => { grainTimer.Stop(); flickerTimer.Stop(); };
         }
 
         // A strip of tiling smoke along the bottom (520 px tall). SetMotion slides its brush sideways by one tile width
         // (1280 px) per loop, which tiles seamlessly. The loop time rides along in Tag until SetMotion reads it.
-        Rectangle Smoke(string file, double opacity, double seconds)
+        Rectangle Smoke(string file, double seconds)
         {
             var brush = new ImageBrush(Images.Bundled(file))
             {
                 TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 1280, 520), ViewportUnits = BrushMappingMode.Absolute,
                 Stretch = Stretch.Fill, AlignmentY = AlignmentY.Bottom, Transform = new TranslateTransform(),
             };
-            var r = new Rectangle { Fill = brush, Height = 520, VerticalAlignment = VerticalAlignment.Bottom, Opacity = opacity, IsHitTestVisible = false };
+            var r = new Rectangle { Fill = brush, Height = 520, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0, IsHitTestVisible = false };
             r.Tag = seconds;
             return r;
         }
@@ -149,18 +134,18 @@ namespace ParasiteGames.Launcher.UI
         static Image Veins(string file, HorizontalAlignment h, VerticalAlignment v, Thickness m) => new Image
         {
             Source = Images.Bundled(file), Width = 780, Height = 780, HorizontalAlignment = h, VerticalAlignment = v, Margin = m,
-            Opacity = 0.42, IsHitTestVisible = false,
+            Opacity = 0, IsHitTestVisible = false,
             OpacityMask = new LinearGradientBrush(new GradientStopCollection
             {
                 new GradientStop(Colors.White, 0), new GradientStop(Colors.White, 1), new GradientStop(Colors.Transparent, 1.15),
             }, h == HorizontalAlignment.Left ? new Point(0, 1) : new Point(1, 0), h == HorizontalAlignment.Left ? new Point(1, 0) : new Point(0, 1)),
         };
 
-        /// <summary>Shows a picture (cross-fading from the last one) and how dark the page wants it.</summary>
+        /// <summary>Shows a picture (cross-fading from the last one), how dark the page wants it, and how much smoke and veins.</summary>
         /// <param name="src">The picture. Null keeps the current one, and the same picture again is ignored (no restart of the animation).</param>
         /// <param name="darkness">The dimming layer's opacity, 0 to 1.</param>
-        /// <param name="veins">The strength of the corner veins (horror theme; the gold theme hides them).</param>
-        public void Show(ImageSource src, double darkness, double veins = 0.42)
+        /// <param name="veins">Smoke and veins, 0 (none: most pages) to 1 (horror theme only; the gold theme never has them).</param>
+        public void Show(ImageSource src, double darkness, double veins = 0)
         {
             if (src != null && !ReferenceEquals(src, current))
             {
@@ -181,13 +166,23 @@ namespace ParasiteGames.Launcher.UI
                 // A new picture makes the veins grow in again from their corners.
                 Creep();
             }
-            // Darkness and vein strength ease to the page's values, so changing page never pops.
+            // Darkness, smoke and veins ease to the page's values, so changing page never pops.
             Ui.Animate(dim, OpacityProperty, darkness, 500);
-            Ui.Animate(veinsL, OpacityProperty, theme == "gold" ? 0 : veins, 800);
-            Ui.Animate(veinsR, OpacityProperty, theme == "gold" ? 0 : veins * 0.85, 800);
+            strength = veins;
+            Atmosphere(800);
         }
 
-        // The slow "Ken Burns" move on a picture: zoom between 1.05x and 1.15x over 28 s and drift sideways (random
+        // Fades smoke and veins to the current page's strength (none in the gold theme).
+        void Atmosphere(int ms)
+        {
+            var k = theme == "gold" ? 0 : Math.Max(0, Math.Min(1, strength));
+            Ui.Animate(smokeBack, OpacityProperty, 0.5 * k, ms);
+            Ui.Animate(smokeFront, OpacityProperty, 0.7 * k, ms);
+            Ui.Animate(veinsL, OpacityProperty, 0.65 * k, ms);
+            Ui.Animate(veinsR, OpacityProperty, 0.55 * k, ms);
+        }
+
+        // The slow "Ken Burns" move on a picture: zoom between 1.05x and 1.12x over 30 s and drift sideways (random
         // direction), plus a vertical drift on a different period (23 s) so the path never repeats exactly. All
         // animations reverse and run forever.
         void KenBurns(Image img)
@@ -196,12 +191,12 @@ namespace ParasiteGames.Launcher.UI
             var sc = (ScaleTransform)g.Children[0];
             var tr = (TranslateTransform)g.Children[1];
             var dir = rnd.Next(2) == 0 ? -1 : 1;
-            var dur = TimeSpan.FromSeconds(28);
+            var dur = TimeSpan.FromSeconds(30);
             var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-            var zoom = new DoubleAnimation(1.05, 1.15, dur) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease };
+            var zoom = new DoubleAnimation(1.05, 1.12, dur) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease };
             sc.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
             sc.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
-            tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-28 * dir, 28 * dir, dur) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
+            tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-24 * dir, 24 * dir, dur) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
             tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, -10, TimeSpan.FromSeconds(23)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
         }
 
@@ -220,57 +215,14 @@ namespace ParasiteGames.Launcher.UI
             }
         }
 
-        /// <summary>"horror" (Blackthorn, the studio: smoke, veins, flicker) or "gold" (RNG Quest: warm light, rising glints).</summary>
+        /// <summary>"horror" (Blackthorn, the studio) or "gold" (RNG Quest: a warm light from below, no smoke or veins).</summary>
         /// <remarks>The two themes cross-fade: each layer of the theme being left fades out while the other's fades in.</remarks>
         public void SetTheme(string name)
         {
             if (name == theme) return;
             theme = name;
-            var gold = name == "gold";
-            Ui.Animate(smokeBack, OpacityProperty, gold ? 0 : 0.30, 700);
-            Ui.Animate(smokeFront, OpacityProperty, gold ? 0 : 0.42, 700);
-            if (gold) { Ui.Animate(veinsL, OpacityProperty, 0, 600); Ui.Animate(veinsR, OpacityProperty, 0, 600); }
-            Ui.Animate(warm, OpacityProperty, gold ? 1 : 0, 900);
-            Ui.Animate(sparkles, OpacityProperty, gold ? 1 : 0, 900);
-            if (gold) Sparkle(); else sparkles.Children.Clear();
-        }
-
-        /// <summary>Glints of gold drifting up through the light, twinkling as they go.</summary>
-        void Sparkle()
-        {
-            sparkles.Children.Clear();
-            if (!motion || ActualWidth < 10) return;
-            var w = ActualWidth;
-            var h = ActualHeight;
-            // 46 glints. Each rises from below the bottom edge to somewhere in the top 15%, drifting sideways a little,
-            // on its own 9-21 s loop. A negative BeginTime starts each one part-way through its loop, so they are
-            // spread out from the first frame instead of all rising together.
-            for (var i = 0; i < 46; i++)
-            {
-                var size = 2 + rnd.NextDouble() * 5;
-                var dot = new System.Windows.Shapes.Ellipse
-                {
-                    Width = size * 3, Height = size * 3,
-                    Fill = new RadialGradientBrush(Color.FromArgb(0xFF, 0xFF, 0xE3, 0x8A), Color.FromArgb(0x00, 0xFF, 0xC8, 0x40)),
-                    Opacity = 0,
-                };
-                Canvas.SetLeft(dot, rnd.NextDouble() * w);
-                sparkles.Children.Add(dot);
-                var secs = 9 + rnd.NextDouble() * 12;
-                var start = TimeSpan.FromSeconds(rnd.NextDouble() * secs);
-                dot.BeginAnimation(Canvas.TopProperty, new DoubleAnimation(h + 20, h * 0.15 * rnd.NextDouble(), TimeSpan.FromSeconds(secs))
-                                   { RepeatBehavior = RepeatBehavior.Forever, BeginTime = -start });
-                dot.BeginAnimation(Canvas.LeftProperty, new DoubleAnimation(Canvas.GetLeft(dot), Canvas.GetLeft(dot) + (rnd.NextDouble() - 0.5) * 120, TimeSpan.FromSeconds(secs))
-                                   { RepeatBehavior = RepeatBehavior.Forever, BeginTime = -start });
-                // The twinkle: opacity goes up, dips, up again and out over the loop, with random peaks.
-                var tw = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(secs), RepeatBehavior = RepeatBehavior.Forever, BeginTime = -start };
-                tw.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(0)));
-                tw.KeyFrames.Add(new LinearDoubleKeyFrame(0.9 * rnd.NextDouble() + 0.1, KeyTime.FromPercent(0.25)));
-                tw.KeyFrames.Add(new LinearDoubleKeyFrame(0.2, KeyTime.FromPercent(0.5)));
-                tw.KeyFrames.Add(new LinearDoubleKeyFrame(0.8 * rnd.NextDouble() + 0.1, KeyTime.FromPercent(0.7)));
-                tw.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
-                dot.BeginAnimation(OpacityProperty, tw);
-            }
+            Ui.Animate(warm, OpacityProperty, name == "gold" ? 1 : 0, 900);
+            Atmosphere(700);
         }
 
         /// <summary>A muted gameplay loop over the picture (a local file or an https address); null stops it.</summary>
@@ -284,22 +236,8 @@ namespace ParasiteGames.Launcher.UI
             video.Play();
         }
 
-        // A quick 420 ms stutter of the picture's brightness, like a failing light (horror theme only). The steps are
-        // discrete jumps (not eased) on purpose, so it looks like a flicker rather than a fade.
-        void Flicker()
-        {
-            if (!motion || theme == "gold") return;
-            var f = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(420) };
-            f.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            f.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.78, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(60))));
-            f.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.96, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120))));
-            f.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.72, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(190))));
-            f.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(420))));
-            pictures.BeginAnimation(OpacityProperty, f);
-        }
-
         /// <summary>
-        /// Starts or stops everything that moves: smoke, vein pulse, picture drift, grain, flicker, sparkles and the video.
+        /// Starts or stops everything that moves: smoke, vein pulse, picture drift and the video.
         /// Called when the backdrop loads and whenever "Reduce motion" is switched.
         /// </summary>
         public void SetMotion(bool on)
@@ -337,8 +275,6 @@ namespace ParasiteGames.Launcher.UI
                     ((TranslateTransform)g.Children[1]).BeginAnimation(TranslateTransform.YProperty, null);
                 }
             }
-            if (on) { grainTimer.Start(); flickerTimer.Start(); } else { grainTimer.Stop(); flickerTimer.Stop(); }
-            if (theme == "gold") { if (on) Sparkle(); else sparkles.Children.Clear(); }
             if (!on) ShowVideo(null);
         }
     }

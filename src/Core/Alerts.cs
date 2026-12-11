@@ -49,7 +49,8 @@ namespace ParasiteGames.Launcher.Core
             try
             {
                 var now = Clock();
-                if (Settings.AlertBoss)
+                // (1.8: RNG Quest's world boss and codes stopped while it's being rebuilt; the catalog's "paused" turns these off.)
+                if (Settings.AlertBoss && !RngQuestPaused)
                 {
                     // Prefer the community page's list; if it hasn't loaded, work the next boss out from the clock alone.
                     var next = Community?.Boss?.FirstOrDefault(b => b.At > now) ?? CommunityInfo.BossFrom(now.ToUniversalTime(), 1)[0];
@@ -70,7 +71,7 @@ namespace ParasiteGames.Launcher.Core
                         else if (e.Start > now && e.Start - now <= TimeSpan.FromMinutes(EventLeadMinutes))
                             Alert("event-soon:" + e.Name + e.Start.Ticks, $"{e.Name} starts in {Math.Max(1, (int)Math.Round((e.Start - now).TotalMinutes))} min", where, "community");
                     }
-                if (Settings.AlertCodes && (codesNow || DateTime.Now - lastCodeCheck > TimeSpan.FromMinutes(5)))
+                if (Settings.AlertCodes && !RngQuestPaused && (codesNow || DateTime.Now - lastCodeCheck > TimeSpan.FromMinutes(5)))
                 {
                     lastCodeCheck = DateTime.Now;
                     var d = await RngQuestCodes();

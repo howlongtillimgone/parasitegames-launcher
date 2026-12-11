@@ -22,6 +22,9 @@ namespace ParasiteGames.Launcher.UI
     /// <summary>The launcher's building blocks, made in code so every page looks the same.</summary>
     public static class Ui
     {
+        /// <summary>The studio's website (1.8: the launcher links to its pages).</summary>
+        public const string Site = "https://home.parasitegames.studio";
+
         /// <summary>Opens a link in the browser. A field, so the self-test can swap it for something that doesn't open a real browser.</summary>
         public static Action<string> OpenUrl = SignIn.OpenBrowser;
 
@@ -57,8 +60,24 @@ namespace ParasiteGames.Launcher.UI
         /// <summary>The icon font: glyphs are private-use characters.</summary>
         public static FontFamily Icons => (FontFamily)R("Icons");
 
-        /// <summary>The palette: normal text, softer text, dim text, the launcher's red, gold, and a "good" green.</summary>
-        public const string Text = "#ECE6E0", Soft = "#A79E98", Dim = "#6F6662", Red = "#BA1C18", Gold = "#D4A52C", Green = "#3AA55D";
+        /// <summary>The palette (1.8, the website's): normal text, softer text, dim text (all readable on Ink: 17:1, 10:1, 6:1),
+        /// the launcher's red, gold, and a "good" green.</summary>
+        public const string Text = "#F3EDE7", Soft = "#C4BAB4", Dim = "#9A8F89", Red = "#BA1C18", Gold = "#D4A52C", Green = "#4FBF6A";
+
+        /// <summary>Surfaces, darkest first: the window, a raised strip, a panel, a panel on a panel; and the two line colours.</summary>
+        public const string Ink = "#0B0809", Ink2 = "#110C0E", Panel = "#181214", Panel2 = "#201819", Line = "#2F2527", Line2 = "#45383A";
+
+        /// <summary>Brighter accents (hover, links, small text in the accent), Discord's blue, body copy, and the neutral tag colour.</summary>
+        public const string RedHi = "#DC2A22", GoldHi = "#F0C24A", Discord = "#5865F2", Body = "#D3C9C2", Neutral = "#DDD4CE";
+
+        /// <summary>Readable warm red for small alert text on dark (an update waiting, an error), and the link colour.</summary>
+        public const string Warn = "#FF8A80", LinkColour = "#FF7A6E";
+
+        /// <summary>Corner radii: buttons and small boxes, cards and panels, big panels and pictures.</summary>
+        public const double RS = 8, RM = 14, RL = 18;
+
+        /// <summary>The panel colour, slightly see-through so the backdrop is only just there behind it.</summary>
+        public const string PanelSoft = "#EB181214";
 
         /// <summary>True for a bright colour (so text on it should be dark). Uses the usual perceived-brightness weights.</summary>
         public static bool IsLight(string hex)
@@ -80,11 +99,15 @@ namespace ParasiteGames.Launcher.UI
         }
 
         /// <summary>A bold, capitalised heading in the heading font.</summary>
-        public static TextBlock Heading(string text, double size, string colour = "#FFFFFF") =>
+        public static TextBlock Heading(string text, double size, string colour = Text) =>
             T(text?.ToUpperInvariant(), size, colour, Oswald, bold: true);
 
-        /// <summary>A small, letter-spaced capitals label (see <see cref="Spaced"/>).</summary>
+        /// <summary>A small, letter-spaced capitals label (see <see cref="Spaced"/>): field names, stat names.</summary>
         public static TextBlock Label(string text, string colour = Dim, double size = 11.5) => T(Spaced(text), size, colour, Oswald);
+
+        /// <summary>The website's "eyebrow": a letter-spaced capitals heading over a section or card, in the accent colour.</summary>
+        public static TextBlock Eyebrow(string text, string colour = RedHi, double size = 12) =>
+            T(Spaced(text), size, colour, Oswald, bold: true);
 
         /// <summary>Letter-spaced capitals (WPF has no tracking): thin spaces between the letters.</summary>
         public static string Spaced(string s) => string.Join(" ", (s ?? "").ToUpperInvariant().ToCharArray());
@@ -136,7 +159,7 @@ namespace ParasiteGames.Launcher.UI
 
         /// <summary>Shows Discord-style text (bold, italic, code, links, headings, bullets, quotes, times) as a wrapping text block.</summary>
         /// <param name="lineHeight">Fixed line height, or 0 for the font's own.</param>
-        public static TextBlock Rich(string text, double size = 13, string colour = "#C9C0B9", double lineHeight = 0)
+        public static TextBlock Rich(string text, double size = 13, string colour = Body, double lineHeight = 0)
         {
             var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = size, Foreground = B(colour) };
             if (lineHeight > 0) tb.LineHeight = lineHeight;
@@ -198,7 +221,7 @@ namespace ParasiteGames.Launcher.UI
         // A clickable link that opens in the browser through OpenUrl; underlined only while the mouse is over it.
         static Hyperlink Link(string text, string url)
         {
-            var h = new Hyperlink(new Run(text)) { Foreground = B("#E06A5E"), TextDecorations = null, Cursor = Cursors.Hand };
+            var h = new Hyperlink(new Run(text)) { Foreground = B(LinkColour), TextDecorations = null, Cursor = Cursors.Hand };
             h.Click += (o, e) => OpenUrl(url);
             h.MouseEnter += (o, e) => h.TextDecorations = TextDecorations.Underline;
             h.MouseLeave += (o, e) => h.TextDecorations = null;
@@ -274,14 +297,38 @@ namespace ParasiteGames.Launcher.UI
             return $"#{alpha:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
         }
 
-        /// <summary>A dark, slightly see-through panel with a thin border and rounded corners (the backdrop shows through).</summary>
-        public static Border Card(UIElement child, Thickness? pad = null, string bg = "#C8110D0D")
+        /// <summary>A panel: the website's dark card with a thin line and soft corners (the backdrop only just shows through).</summary>
+        public static Border Card(UIElement child, Thickness? pad = null, string bg = PanelSoft, double radius = RM)
         {
             return new Border
             {
-                Background = B(bg), BorderBrush = B("#2E2424"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
-                Padding = pad ?? new Thickness(20, 16, 20, 18), Child = child,
+                Background = B(bg), BorderBrush = B(Line), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(radius),
+                Padding = pad ?? new Thickness(22, 18, 22, 20), Child = child,
             };
+        }
+
+        /// <summary>A thin line across, between parts of a card or a list.</summary>
+        public static Border Divider(double top = 12, double bottom = 12) =>
+            new Border { Height = 1, Background = B(Line), Margin = new Thickness(0, top, 0, bottom), SnapsToDevicePixels = true };
+
+        /// <summary>A thin rounded progress bar (0 to 1). Change it later with <see cref="SetProgress"/>.</summary>
+        public static Grid ProgressBar(double fraction, string colour = Red, double height = 4)
+        {
+            var g = new Grid { Height = height, ClipToBounds = true };
+            g.Children.Add(new Border { Background = B(Line), CornerRadius = new CornerRadius(height / 2) });
+            var fill = new Border { Background = B(colour), CornerRadius = new CornerRadius(height / 2), RenderTransformOrigin = new Point(0, 0.5),
+                                    RenderTransform = new ScaleTransform(Math.Max(0, Math.Min(1, fraction)), 1) };
+            g.Children.Add(fill);
+            g.Tag = fill;
+            return g;
+        }
+
+        /// <summary>Moves a bar made by <see cref="ProgressBar"/> to a new value (0 to 1); optionally recolours it.</summary>
+        public static void SetProgress(Grid bar, double fraction, string colour = null)
+        {
+            if (!(bar?.Tag is Border fill)) return;
+            if (fill.RenderTransform is ScaleTransform st) st.ScaleX = Math.Max(0, Math.Min(1, fraction));
+            if (colour != null) fill.Background = B(colour);
         }
 
         /// <summary>A vertical stack of the given elements; nulls are skipped, so callers can pass optional parts inline.</summary>
@@ -319,16 +366,16 @@ namespace ParasiteGames.Launcher.UI
         /// <summary>A big number with a small label under it (visits, likes...). It has a right margin so stats sit in a row.</summary>
         public static FrameworkElement Stat(string value, string label)
         {
-            var sp = new StackPanel { Margin = new Thickness(0, 0, 34, 0) };
-            sp.Children.Add(T(value, 26, "#FFFFFF", Oswald));
-            sp.Children.Add(Label(label, Dim, 10.5));
+            var sp = new StackPanel { Margin = new Thickness(0, 0, 36, 0) };
+            sp.Children.Add(T(value, 28, Text, Oswald));
+            sp.Children.Add(Label(label, Dim, 10.5).M(0, 2));
             return sp;
         }
 
         /// <summary>A picture with rounded corners, filling its box.</summary>
-        public static Border Picture(ImageSource src, double w, double h, double radius = 8)
+        public static Border Picture(ImageSource src, double w, double h, double radius = RS)
         {
-            var b = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(radius), Background = B("#1A1414") };
+            var b = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(radius), Background = B(Panel2) };
             if (src != null) b.Background = new ImageBrush(src) { Stretch = Stretch.UniformToFill };
             return b;
         }
@@ -350,21 +397,26 @@ namespace ParasiteGames.Launcher.UI
             // Scaled from its centre on hover; the clip keeps the art inside the rounded corners.
             var root = new Grid { Width = w, Height = h, Cursor = Cursors.Hand, RenderTransformOrigin = new Point(0.5, 0.5),
                                   RenderTransform = new ScaleTransform(1, 1) };
-            root.Clip = new RectangleGeometry(new Rect(0, 0, w, h), 10, 10);
-            root.Children.Add(new Border { Background = new ImageBrush(g.Hero) { Stretch = Stretch.UniformToFill } });
-            // A gradient that is nearly clear at the top and almost black at the bottom, so the name stays readable on any art.
+            root.Clip = new RectangleGeometry(new Rect(0, 0, w, h), RM, RM);
+            root.Children.Add(new Border { Background = B(Panel2) });
+            // The art zooms in a little on hover (the website's picture cards do the same); the card itself doesn't move.
+            var art = new Border { Background = new ImageBrush(g.Hero) { Stretch = Stretch.UniformToFill }, RenderTransformOrigin = new Point(0.5, 0.5),
+                                   RenderTransform = new ScaleTransform(1, 1) };
+            root.Children.Add(art);
+            // Clear over the top third, then into the page's ink at the bottom, so the name stays readable on any art.
             root.Children.Add(new Rectangle
             {
                 Fill = new LinearGradientBrush(new GradientStopCollection
                 {
-                    new GradientStop(Color.FromArgb(0x30, 0, 0, 0), 0), new GradientStop(Color.FromArgb(0x10, 0, 0, 0), 0.35),
-                    new GradientStop(Color.FromArgb(0xF0, 8, 6, 6), 1),
+                    new GradientStop(Color.FromArgb(0x10, 11, 8, 9), 0), new GradientStop(Color.FromArgb(0x10, 11, 8, 9), 0.3),
+                    new GradientStop(Color.FromArgb(0xF2, 11, 8, 9), 0.95),
                 }, 90),
             });
             // Top-left tags: where it plays, and (if there is a testers-only edition) whether the player can use it.
             var test = f.Editions.FirstOrDefault(x => x.Entry.TestersOnly);
-            var top = Row(6, f.HasRoblox ? Chip("", "Roblox", "#CFC6BE") : null, f.HasPc ? Chip("", "Windows", "#CFC6BE") : null,
-                          test == null ? null : s.HasAccess(test) ? Chip("", "Tester", Gold) : !f.Many ? Chip("", "Testers only", "#E05A50") : null);
+            var top = Row(6, f.Paused ? Chip("", "Being rebuilt", Gold) : null,
+                          f.HasRoblox ? Chip("", "Roblox", Neutral) : null, f.HasPc ? Chip("", "Windows", Neutral) : null,
+                          test == null ? null : s.HasAccess(test) ? Chip("", "Tester", Gold) : !f.Many ? Chip("", "Testers only", Warn) : null);
             top.Margin = new Thickness(14, 12, 0, 0);
             top.VerticalAlignment = VerticalAlignment.Top;
             root.Children.Add(top);
@@ -372,10 +424,10 @@ namespace ParasiteGames.Launcher.UI
             var status = s.FamilyStatus(f, out var alert);
             if (!f.Many && g.Entry.Edition != "Roblox" && g.Entry.Edition != "PC") status = g.Entry.Edition + " · " + status;
             var info = Stack(
-                T(f.Name.ToUpperInvariant(), h > 200 ? 26 : 21, "#FFFFFF", Oswald, bold: true),
-                Row(7, Dot(alert ? "#E0453C" : g.Entry.IsRoblox && (g.Roblox?.Playing ?? 0) > 0 ? Green : Dim),
-                    T(status, 12.5, alert ? "#FFB0A8" : Soft)));
-            info.Margin = new Thickness(16, 0, 16, 14);
+                T(f.Name.ToUpperInvariant(), h > 200 ? 30 : 23, Text, Oswald, bold: true),
+                Row(7, Dot(alert ? RedHi : g.Entry.IsRoblox && (g.Roblox?.Playing ?? 0) > 0 ? Green : Dim),
+                    T(status, 13, alert ? Warn : Soft)).M(0, 2));
+            info.Margin = new Thickness(18, 0, 18, 16);
             info.VerticalAlignment = VerticalAlignment.Bottom;
             // Bottom strip: the button docks right, the name and status take the rest.
             var bottom = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Bottom };
@@ -385,18 +437,19 @@ namespace ParasiteGames.Launcher.UI
                 var btn = ActionButton(a, accent, async () => await s.Do(g), 38, 14);
                 btn.MinWidth = 104;
                 btn.Padding = new Thickness(14, 0, 14, 0);
-                btn.Margin = new Thickness(0, 0, 14, 14);
+                btn.Margin = new Thickness(0, 0, 16, 16);
                 btn.VerticalAlignment = VerticalAlignment.Bottom;
                 DockPanel.SetDock(btn, Dock.Right);
                 bottom.Children.Add(btn);
             }
             bottom.Children.Add(info);
             root.Children.Add(bottom);
-            // The glowing edge in the game's colour fades in on hover. It ignores the mouse so it never blocks clicks.
-            var glow = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2), BorderBrush = B(accent), Opacity = 0, IsHitTestVisible = false };
+            // A thin line all round (like every card), and the game's colour fading in over it on hover. Neither takes the mouse.
+            root.Children.Add(new Border { CornerRadius = new CornerRadius(RM), BorderThickness = new Thickness(1), BorderBrush = B(Line), IsHitTestVisible = false });
+            var glow = new Border { CornerRadius = new CornerRadius(RM), BorderThickness = new Thickness(2), BorderBrush = B(accent), Opacity = 0, IsHitTestVisible = false };
             root.Children.Add(glow);
-            root.MouseEnter += (o, e) => { Grow(root, 1.035); Animate(glow, UIElement.OpacityProperty, 1, 180); Sound.Play("hover"); };
-            root.MouseLeave += (o, e) => { Grow(root, 1); Animate(glow, UIElement.OpacityProperty, 0, 220); };
+            root.MouseEnter += (o, e) => { Grow(art, 1.06); Animate(glow, UIElement.OpacityProperty, 1, 180); Sound.Play("hover"); };
+            root.MouseLeave += (o, e) => { Grow(art, 1); Animate(glow, UIElement.OpacityProperty, 0, 220); };
             // A click on the card opens the game, but a click that started on the card's own button must not.
             // (These handlers belong to the card, which is rebuilt with its page, so there is nothing to unsubscribe.)
             root.MouseLeftButtonUp += (o, e) => { if (!(e.OriginalSource is DependencyObject d) || !InButton(d)) open?.Invoke(); };
@@ -453,7 +506,7 @@ namespace ParasiteGames.Launcher.UI
         {
             if (!(el.RenderTransform is ScaleTransform st)) return;
             if (!Motion) { st.ScaleX = st.ScaleY = scale; return; }
-            var a = new DoubleAnimation(scale, TimeSpan.FromMilliseconds(220)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
+            var a = new DoubleAnimation(scale, TimeSpan.FromMilliseconds(scale > 1.04 ? 900 : 240)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
             st.BeginAnimation(ScaleTransform.ScaleXProperty, a);
             st.BeginAnimation(ScaleTransform.ScaleYProperty, a);
         }
@@ -473,6 +526,13 @@ namespace ParasiteGames.Launcher.UI
             el.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(380)) { BeginTime = TimeSpan.FromMilliseconds(delayMs), EasingFunction = ease });
             tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(rise, 0, TimeSpan.FromMilliseconds(460)) { BeginTime = TimeSpan.FromMilliseconds(delayMs), EasingFunction = ease });
         }
+
+        /// <summary>An opacity mask that fades a picture's square edges into nothing, keeping its round middle (the studio's emblem
+        /// pictures have a solid dark square behind the mark, which shows over art).</summary>
+        public static Brush RoundMask() => new RadialGradientBrush(new GradientStopCollection
+        {
+            new GradientStop(Colors.White, 0), new GradientStop(Colors.White, 0.8), new GradientStop(Colors.Transparent, 1),
+        });
 
         /// <summary>A soft black glow behind text or a shape (a drop shadow with no offset), to keep it readable over art.</summary>
         public static Effect Shadow(double blur = 24, double opacity = 0.7) => new DropShadowEffect { BlurRadius = blur, ShadowDepth = 0, Opacity = opacity, Color = Colors.Black };

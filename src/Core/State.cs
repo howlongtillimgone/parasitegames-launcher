@@ -104,7 +104,7 @@ namespace ParasiteGames.Launcher.Core
         /// <summary>Cancels a sign-in that is waiting for the browser.</summary>
         CancellationTokenSource signInCts;
         /// <summary>Repeating timers: the access check, the Roblox stats refresh, and the news/community/launcher-update refresh.</summary>
-        DispatcherTimer checkTimer, statsTimer, feedTimer;
+        DispatcherTimer checkTimer, statsTimer, feedTimer, playingTimer;
 
         /// <summary>Something changed: the pages redraw.</summary>
         public event Action Changed;                  // redraw
@@ -169,6 +169,10 @@ namespace ParasiteGames.Launcher.Core
             feedTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
             feedTimer.Tick += async (s, e) => { await RefreshNews(); await RefreshCommunity(); await CheckLauncherUpdate(); };
             feedTimer.Start();
+            // 1.8: who's playing now: a heartbeat while a test build runs (and the list for everyone), every 90 seconds
+            playingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(90) };
+            playingTimer.Tick += async (s, e) => await PlayingBeat();
+            playingTimer.Start();
             StartAlerts();
         }
 
@@ -176,7 +180,7 @@ namespace ParasiteGames.Launcher.Core
         /// for them, and the news comes last.</summary>
         public async Task RefreshAll()
         {
-            await Task.WhenAll(LoadCatalog(), RefreshRoblox(), CheckLauncherUpdate(), RefreshCommunity());
+            await Task.WhenAll(LoadCatalog(), RefreshRoblox(), CheckLauncherUpdate(), RefreshCommunity(), LoadPlaying());
             await CheckMe();
             await RefreshNews();
             _ = SyncAchievements();   // (only sends when the save's achievements changed, or once a day)
@@ -772,6 +776,7 @@ namespace ParasiteGames.Launcher.Core
                 Session = new PlaySession(g, inst.Version);   // times the play session (see State.Extras.cs)
                 Running = PcGames.Launch(inst, g.Entry.Install, LaunchArgs, ticket);
                 RunningGame = g.Key;
+                _ = PlayingBeat();   // (1.8: on the "playing now" list straight away)
                 Running.EnableRaisingEvents = true;
                 var proc = Running;
                 // Exited fires on a thread-pool thread: hop to the UI thread before touching any state.

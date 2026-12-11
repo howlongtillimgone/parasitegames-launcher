@@ -240,7 +240,7 @@ namespace ParasiteGames.Launcher
         public void ShowCard(UIElement card)
         {
             CloseCard();
-            cardHost = new Grid { Background = Ui.B("#C8050404") };
+            cardHost = new Grid { Background = Ui.B("#D90B0809") };
             cardHost.Children.Add(card);
             Root.Children.Add(cardHost);
             Ui.Animate(cardHost, OpacityProperty, 1, 200);
@@ -349,7 +349,7 @@ namespace ParasiteGames.Launcher
             padHints = new Border
             {
                 Child = row, Padding = new Thickness(18, 8, 0, 8), Margin = new Thickness(0, 0, 0, 14), CornerRadius = new CornerRadius(20),
-                Background = Ui.B("#E0100C0C"), BorderBrush = Ui.B("#2E2424"), BorderThickness = new Thickness(1),
+                Background = Ui.B("#F0181214"), BorderBrush = Ui.B(Ui.Line2), BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed,
             };
@@ -419,6 +419,7 @@ namespace ParasiteGames.Launcher
             Current = page;
             pageHost.Children.Clear();
             pageHost.Children.Add(page);
+            if (Ui.Motion && old != null) pageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
             ShowBackdrop(page);
             Sound.Music(page.Music);
             if (old != null) Sound.Play("page");
@@ -462,16 +463,16 @@ namespace ParasiteGames.Launcher
         // marked hit-testable in the chrome, or Windows treats the click as a window drag.
         FrameworkElement TopBar()
         {
-            var bar = new Grid { Background = new LinearGradientBrush(Color.FromArgb(0xD8, 8, 6, 6), Color.FromArgb(0x00, 8, 6, 6), 90) };
+            var bar = new Grid { Background = new LinearGradientBrush(Color.FromArgb(0xE6, 11, 8, 9), Color.FromArgb(0x00, 11, 8, 9), 90) };
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bar.ColumnDefinitions.Add(new ColumnDefinition());
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            brand.Children.Add(new Image { Source = Images.Bundled("emblem.png"), Width = 38, Height = 38 });
+            brand.Children.Add(new Image { Source = Images.Bundled("emblem.png"), Width = 38, Height = 38, OpacityMask = Ui.RoundMask() });
             var word = new TextBlock { FontFamily = Ui.Elite, FontSize = 21, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 2, 0, 0) };
-            word.Inlines.Add(new System.Windows.Documents.Run("Parasite") { Foreground = Ui.B("#E8DFD6") });
-            word.Inlines.Add(new System.Windows.Documents.Run("GAMES") { Foreground = Ui.B("#C4221C") });
+            word.Inlines.Add(new System.Windows.Documents.Run("Parasite") { Foreground = Ui.B(Ui.Text) });
+            word.Inlines.Add(new System.Windows.Documents.Run("GAMES") { Foreground = Ui.B(Ui.RedHi) });
             brand.Children.Add(word);
             bar.Children.Add(brand);
 
@@ -498,12 +499,12 @@ namespace ParasiteGames.Launcher
 
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
             // the launcher's own update
-            updateText = Ui.T("", 12, "#F0D6D2");
+            updateText = Ui.T("", 12.5, Ui.Text);
             var updateBtn = Ui.Btn("LinkButton", Ui.T("Update now", 12, "#FFFFFF", bold: true), UpdateLauncher);
             System.Windows.Automation.AutomationProperties.SetName(updateBtn, "Update now");
             updateBanner = new Border
             {
-                Margin = new Thickness(0, 16, 12, 0), Height = 32, CornerRadius = new CornerRadius(4), Background = Ui.B("#CC2A1010"), BorderBrush = Ui.B("#7A2A24"),
+                Margin = new Thickness(0, 16, 12, 0), Height = 34, CornerRadius = new CornerRadius(Ui.RS), Background = Ui.B("#E62A1012"), BorderBrush = Ui.B("#8A2C26"),
                 BorderThickness = new Thickness(1), Padding = new Thickness(10, 0, 4, 0), Visibility = Visibility.Collapsed,
                 Child = Ui.Row(6, updateText.M(0, 0, 0, 0), updateBtn),
             };
@@ -512,10 +513,10 @@ namespace ParasiteGames.Launcher
             right.Children.Add(updateBanner);
             // a download going
             downloadText = Ui.T("", 12.5);
-            downloadFill = new Border { Height = 2, Background = Ui.B(Ui.Red), HorizontalAlignment = HorizontalAlignment.Left, Width = 0, VerticalAlignment = VerticalAlignment.Bottom };
+            downloadFill = new Border { Height = 3, Background = Ui.B(Ui.RedHi), HorizontalAlignment = HorizontalAlignment.Left, Width = 0, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 0, 3) };
             downloadChip = new Border
             {
-                Margin = new Thickness(0, 16, 12, 0), Height = 32, CornerRadius = new CornerRadius(4), Background = Ui.B("#CC171212"), BorderBrush = Ui.B("#3A2E2E"),
+                Margin = new Thickness(0, 16, 12, 0), Height = 34, CornerRadius = new CornerRadius(Ui.RS), Background = Ui.B("#E6181214"), BorderBrush = Ui.B(Ui.Line2),
                 BorderThickness = new Thickness(1), Padding = new Thickness(10, 0, 10, 0), Visibility = Visibility.Collapsed, Cursor = Cursors.Hand, Width = 190,
                 Child = new Grid { Children = { Ui.Row(8, Ui.Glyph("", 12, Ui.Red), downloadText), downloadFill } },
             };
@@ -614,7 +615,7 @@ namespace ParasiteGames.Launcher
             {
                 sp.Children.Add(new Border
                 {
-                    Background = Ui.B("#5865F2"), CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 6, 12, 7),
+                    Background = Ui.B(Ui.Discord), CornerRadius = new CornerRadius(Ui.RS), Padding = new Thickness(12, 6, 12, 7),
                     Child = Ui.IconText("", State.SigningIn ? "Waiting for your browser…" : "Sign in with Discord", 12.5, "#FFFFFF"),
                 });
             }
@@ -663,7 +664,7 @@ namespace ParasiteGames.Launcher
         public static FrameworkElement AvatarCircle(string url, double size)
         {
             var grid = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
-            grid.Children.Add(new System.Windows.Shapes.Ellipse { Fill = Ui.B("#2A2020") });
+            grid.Children.Add(new System.Windows.Shapes.Ellipse { Fill = Ui.B(Ui.Panel2) });
             var pic = new System.Windows.Shapes.Ellipse();
             grid.Children.Add(pic);
             if (!string.IsNullOrEmpty(url)) Fill(pic, url);
@@ -684,7 +685,7 @@ namespace ParasiteGames.Launcher
             if (State.Api.Token == null) { _ = State.DoSignIn(); return; }
             accountPopup.Child = new Border
             {
-                Width = 360, Background = Ui.B("#F2171212"), BorderBrush = Ui.B("#3A2E2E"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                Width = 370, Background = Ui.B("#FA181214"), BorderBrush = Ui.B(Ui.Line2), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Ui.RM),
                 Padding = new Thickness(20, 18, 20, 18), Child = AccountPanel(compact: true), Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 6, Opacity = 0.6 },
                 Margin = new Thickness(0, 0, 12, 12),
             };
@@ -714,7 +715,7 @@ namespace ParasiteGames.Launcher
             DockPanel.SetDock(av, Dock.Left);
             discord.Children.Add(av);
             discord.Children.Add(Ui.Stack(Ui.T(user.Str("name", "Signed in"), 15, Ui.Text, bold: true),
-                                          new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(6, 1, 6, 1), Background = Ui.B("#3A1413"), HorizontalAlignment = HorizontalAlignment.Left,
+                                          new Border { CornerRadius = new CornerRadius(999), Padding = new Thickness(8, 1, 8, 2), Background = Ui.B("#3A1413"), HorizontalAlignment = HorizontalAlignment.Left,
                                                        Margin = new Thickness(0, 4, 0, 0), Child = Ui.T(RoleLabel(), 10.5, RoleColour(), Ui.Oswald) }).M(12, 2));
             sp.Children.Add(Ui.Label("Discord").M(0, 0, 0, 10));
             sp.Children.Add(discord);
@@ -722,14 +723,14 @@ namespace ParasiteGames.Launcher
                 Ui.Btn("SmallButton", "MY PROFILE", () => { Close(); Navigate("profile"); }),
                 Ui.Btn("SmallButton", "CHECK ACCESS", async () => { await State.CheckMe(); State.Toast(State.Online ? "Checked: " + RoleLabel().ToLowerInvariant() + "." : "Can't reach ParasiteGames right now."); }),
                 Ui.Btn("SmallButton", "SIGN OUT", async () => { Close(); await State.SignOut(); })).M(0, 12));
-            sp.Children.Add(new Border { Height = 1, Background = Ui.B("#2A2020"), Margin = new Thickness(0, 16, 0, 14) });
+            sp.Children.Add(Ui.Divider(16, 14));
             sp.Children.Add(Ui.Label("Roblox").M(0, 0, 0, 10));
             var linked = State.Me.Obj("roblox");
             if (linked != null)
             {
                 var row = new DockPanel();
                 var head = new Grid { Width = 46, Height = 46 };
-                head.Children.Add(new System.Windows.Shapes.Ellipse { Fill = Ui.B("#2A2020") });
+                head.Children.Add(new System.Windows.Shapes.Ellipse { Fill = Ui.B(Ui.Panel2) });
                 var pic = new System.Windows.Shapes.Ellipse();
                 head.Children.Add(pic);
                 Headshot(pic, linked.Str("id"));
@@ -743,7 +744,7 @@ namespace ParasiteGames.Launcher
             else
             {
                 var conn = State.Me.Obj("discord_roblox");
-                sp.Children.Add(Ui.T(State.RobloxWaiting ? "Finish signing in to Roblox in your browser…" : "Not linked. Linking gives you Verified Player, a one-time RNG Quest reward and game roles in the server, just like /link.",
+                sp.Children.Add(Ui.T(State.RobloxWaiting ? "Finish signing in to Roblox in your browser…" : "Not linked. Linking gives you Verified Player and your game roles in the server, just like /link.",
                                      12.5, Ui.Soft, wrap: true));
                 var buttons = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
                 if (State.RobloxWaiting) buttons.Children.Add(Ui.Btn("SmallButton", "STOP WAITING", State.StopWaitingForRoblox).M(0, 0, 8, 6));
@@ -773,7 +774,7 @@ namespace ParasiteGames.Launcher
             toast = new Border
             {
                 VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 70, 24, 0), MaxWidth = 440,
-                Background = Ui.B("#F21A1414"), BorderBrush = Ui.B("#4A3A3A"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Background = Ui.B("#F7201819"), BorderBrush = Ui.B(Ui.Line2), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Ui.RM - 4),
                 Padding = new Thickness(16, 11, 16, 12), Opacity = 0, IsHitTestVisible = false, Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.6 },
                 Child = Ui.T("", 13.5, Ui.Text, wrap: true),
             };
@@ -808,7 +809,7 @@ namespace ParasiteGames.Launcher
             lbItems = items;
             lbDirect = direct;
             lbIndex = Math.Max(0, index);
-            lightbox = new Grid { Background = Ui.B("#F2070505") };
+            lightbox = new Grid { Background = Ui.B("#F50B0809") };
             lbImage = new Image { Stretch = Stretch.Uniform, Margin = new Thickness(90, 70, 90, 70) };
             RenderOptions.SetBitmapScalingMode(lbImage, BitmapScalingMode.HighQuality);
             lightbox.Children.Add(lbImage);
@@ -875,27 +876,54 @@ namespace ParasiteGames.Launcher
         }
 
         /// <summary>The start-up reveal: the studio's mark fades up out of the dark with its veins glowing, then the launcher.</summary>
-        void Splash()
+        /// <summary>The start-up screen (the self-test also shows it once, for its picture).</summary>
+        internal void Splash()
         {
-            splash = new Grid { Background = Ui.B("#0B0909") };
-            var mark = new Image { Source = Images.Bundled("emblem_large.png"), Width = 230, Height = 230, RenderTransformOrigin = new Point(0.5, 0.5), Opacity = 0 };
-            var glow = new DropShadowEffect { Color = Color.FromRgb(0xC4, 0x22, 0x1C), BlurRadius = 0, ShadowDepth = 0, Opacity = 0.9 };
+            // 1.8, the website's look: the gate (Blackthorn's key art) rises out of the dark behind the studio's mark, the
+            // wordmark, a thin red line drawing in under it, and the website's line. Reduce motion shows it all at once.
+            splash = new Grid { Background = Ui.B(Ui.Ink) };
+            var art = new Image { Source = Images.Bundled("hero_default.jpg", 1600), Stretch = Stretch.UniformToFill, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
+            var artZoom = new ScaleTransform(1.08, 1.08);
+            art.RenderTransform = artZoom;
+            splash.Children.Add(art);
+            splash.Children.Add(new System.Windows.Shapes.Rectangle
+            {
+                Fill = new RadialGradientBrush(new GradientStopCollection
+                {
+                    new GradientStop(Color.FromArgb(0x99, 11, 8, 9), 0), new GradientStop(Color.FromArgb(0xF2, 11, 8, 9), 1),
+                }) { RadiusX = 0.7, RadiusY = 0.8 },
+            });
+            var mark = new Image { Source = Images.Bundled("emblem_large.png"), Width = 170, Height = 170, RenderTransformOrigin = new Point(0.5, 0.5), Opacity = 0, OpacityMask = Ui.RoundMask() };
+            var glow = new DropShadowEffect { Color = Color.FromRgb(0xDC, 0x2A, 0x22), BlurRadius = 0, ShadowDepth = 0, Opacity = 0.55 };
             mark.Effect = glow;
-            var sc = new ScaleTransform(0.9, 0.9);
+            var sc = new ScaleTransform(0.94, 0.94);
             mark.RenderTransform = sc;
-            var word = new TextBlock { FontFamily = Ui.Elite, FontSize = 34, HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0, Margin = new Thickness(0, 18, 0, 0) };
-            word.Inlines.Add(new System.Windows.Documents.Run("Parasite") { Foreground = Ui.B("#E8DFD6") });
-            word.Inlines.Add(new System.Windows.Documents.Run("GAMES") { Foreground = Ui.B("#C4221C") });
-            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Children = { mark, word } };
+            var word = new TextBlock { FontFamily = Ui.Elite, FontSize = 40, HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0, Margin = new Thickness(0, 20, 0, 0) };
+            word.Inlines.Add(new System.Windows.Documents.Run("Parasite") { Foreground = Ui.B(Ui.Text) });
+            word.Inlines.Add(new System.Windows.Documents.Run("GAMES") { Foreground = Ui.B(Ui.RedHi) });
+            var line = new Border { Height = 2, Width = 0, Background = Ui.B(Ui.RedHi), CornerRadius = new CornerRadius(1), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 14) };
+            var motto = Ui.T(Ui.Spaced("Games that get under your skin"), 12, Ui.Soft, Ui.Oswald);
+            motto.HorizontalAlignment = HorizontalAlignment.Center;
+            motto.Opacity = 0;
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Children = { mark, word, line, motto } };
             splash.Children.Add(sp);
             Root.Children.Add(splash);
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            mark.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(500)));
-            sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.9, 1, TimeSpan.FromMilliseconds(1700)) { EasingFunction = ease });
-            sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.9, 1, TimeSpan.FromMilliseconds(1700)) { EasingFunction = ease });
-            glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(0, 46, TimeSpan.FromMilliseconds(1500)) { AutoReverse = true });
-            word.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(600)) { BeginTime = TimeSpan.FromMilliseconds(550) });
-            var hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
+            if (!Ui.Motion) { art.Opacity = 0.5; mark.Opacity = word.Opacity = motto.Opacity = 1; line.Width = 180; sc.ScaleX = sc.ScaleY = 1; }
+            else
+            {
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                art.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 0.5, TimeSpan.FromMilliseconds(1400)) { EasingFunction = ease });
+                artZoom.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.08, 1.0, TimeSpan.FromMilliseconds(2600)) { EasingFunction = ease });
+                artZoom.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.08, 1.0, TimeSpan.FromMilliseconds(2600)) { EasingFunction = ease });
+                mark.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(500)));
+                sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(1700)) { EasingFunction = ease });
+                sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(1700)) { EasingFunction = ease });
+                glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(0, 36, TimeSpan.FromMilliseconds(1500)) { AutoReverse = true });
+                word.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(600)) { BeginTime = TimeSpan.FromMilliseconds(450) });
+                line.BeginAnimation(WidthProperty, new DoubleAnimation(0, 180, TimeSpan.FromMilliseconds(700)) { BeginTime = TimeSpan.FromMilliseconds(800), EasingFunction = ease });
+                motto.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(600)) { BeginTime = TimeSpan.FromMilliseconds(1150) });
+            }
+            var hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2300) };
             void End()
             {
                 hold.Stop();

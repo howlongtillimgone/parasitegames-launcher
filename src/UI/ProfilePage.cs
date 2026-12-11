@@ -40,8 +40,6 @@ namespace ParasiteGames.Launcher.UI
         /// <inheritdoc/>
         public override double Darkness => 0.84;
 
-        /// <inheritdoc/>
-        public override double Veins => 0.3;
 
         // Redraw when: common state changes, a different profile object arrives (compared by identity, so a reload
         // always redraws), a problem message changes, or the game's save file was written (SaveStamp).
@@ -84,24 +82,24 @@ namespace ParasiteGames.Launcher.UI
             refresh.VerticalAlignment = VerticalAlignment.Bottom;
             var root = new DockPanel();
             var head = Header("Your profile",
-                S.Api.Token == null ? "Sign in with Discord to see your level, your RNG Quest card and your tester stats."
+                S.Api.Token == null ? "Sign in with Discord to see your level, your Blackthorn progress and your tester stats."
                 : name == null ? "You across ParasiteGames"
                 : joined > 0 ? $"{name} · in the ParasiteGames Discord since {DateTimeOffset.FromUnixTimeSeconds(joined).LocalDateTime:MMMM yyyy}" : name,
-                S.Api.Token != null ? refresh : null);
+                S.Api.Token != null ? refresh : null, "You");
             DockPanel.SetDock(head, Dock.Top);
             root.Children.Add(head);
 
-            // Three equal columns, two rows that are as tall as their cards. Place(col, row, span, ...) puts each card;
-            // the 4th card sits under the RNG Quest card, so the bottom row is 2 + 1 columns.
+            // Three equal columns, rows as tall as their cards. Place(col, row, span, ...) puts each card. 1.8: Blackthorn
+            // (the studio's lead game) first and wide, the Discord card beside it; then testing, and RNG Quest (paused) under it.
             var grid = new Grid();
             for (var i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Place(grid, Ui.Card(DiscordPart(p)), 0, 0, 1, entering, 0);
-            Place(grid, Ui.Card(RngQuestPart()), 1, 0, 2, entering, 60);
-            Place(grid, Ui.Card(BlackthornPart(p)), 0, 1, 2, entering, 120);
-            Place(grid, Ui.Card(TesterPart(p)), 2, 1, 1, entering, 180);
+            Place(grid, Ui.Card(BlackthornPart(p)), 0, 0, 2, entering, 0);
+            Place(grid, Ui.Card(DiscordPart(p)), 2, 0, 1, entering, 60);
+            Place(grid, Ui.Card(TesterPart(p)), 0, 1, 1, entering, 120);
+            Place(grid, Ui.Card(RngQuestPart()), 1, 1, 2, entering, 180);
             if (S.Api.Token != null) Place(grid, Ui.Card(BugsPart()), 0, 2, 3, entering, 240);
             root.Children.Add(new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 6, 0) });
             Children.Add(root);
@@ -125,7 +123,7 @@ namespace ParasiteGames.Launcher.UI
         FrameworkElement DiscordPart(Dictionary<string, object> p)
         {
             var sp = new StackPanel();
-            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#8C96FF"), Ui.Label("Discord")));
+            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#8C96FF"), Ui.Eyebrow("Discord", "#AAB4FF")));
             if (S.Api.Token == null)
             {
                 sp.Children.Add(Ui.T("Sign in to see your chat level, your roles and your tester stats.", 13.5, Ui.Soft, wrap: true).M(0, 12, 0, 14));
@@ -171,7 +169,7 @@ namespace ParasiteGames.Launcher.UI
                 foreach (var r in roles)
                     wrap.Children.Add(new Border
                     {
-                        CornerRadius = new CornerRadius(3), Background = Ui.B("#241B1B"), BorderBrush = Ui.B("#3A2E2E"), BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(999), Background = Ui.B(Ui.Panel2), BorderBrush = Ui.B(Ui.Line2), BorderThickness = new Thickness(1),
                         Padding = new Thickness(8, 3, 8, 4), Margin = new Thickness(0, 0, 6, 6), Child = Ui.T(r, 11.5, Ui.Text),
                     });
                 sp.Children.Add(wrap);
@@ -185,7 +183,7 @@ namespace ParasiteGames.Launcher.UI
         FrameworkElement RngQuestPart()
         {
             var sp = new StackPanel();
-            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, Ui.Gold), Ui.Label("RNG Quest")));
+            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, Ui.Gold), Ui.Eyebrow("RNG Quest", Ui.Gold)));
             var linked = S.Me.Obj("roblox");
             if (S.Api.Token == null || linked == null)
             {
@@ -204,7 +202,7 @@ namespace ParasiteGames.Launcher.UI
             var grid = new Grid { Margin = new Thickness(0, 14, 0, 0) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var pic = new Border { Width = 392, Height = 206, CornerRadius = new CornerRadius(6), Background = Ui.B("#1A1414"), Cursor = Cursors.Hand };
+            var pic = new Border { Width = 392, Height = 206, CornerRadius = new CornerRadius(Ui.RS), Background = Ui.B(Ui.Panel2), Cursor = Cursors.Hand };
             var side = Ui.Stack(Ui.T(linked.Str("display") ?? linked.Str("name"), 22, "#FFFFFF", Ui.Oswald), Ui.T($"@{linked.Str("name")}", 12.5, Ui.Soft),
                                 Ui.T("Your level, clan and best weapons, from your RNG Quest save. The same card as /card in Discord.", 12.5, Ui.Soft, wrap: true).M(0, 10),
                                 new WrapPanel
@@ -253,7 +251,7 @@ namespace ParasiteGames.Launcher.UI
         FrameworkElement BlackthornPart(Dictionary<string, object> p)
         {
             var sp = new StackPanel();
-            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, Ui.Red), Ui.Label("Blackthorn")));
+            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, Ui.Red), Ui.Eyebrow("Blackthorn")));
             var save = BlackthornProgress.Read();
             var pt = p?.Obj("playtime");
             var launcherTime = pt?.Long("total") ?? 0;
@@ -293,7 +291,7 @@ namespace ParasiteGames.Launcher.UI
                          : done ? "Finished" : save.Reached.Contains(id) ? "In progress" : "Not reached yet";
                 chapters.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(5), Background = Ui.B(done ? "#2A1413" : "#1A1414"), BorderBrush = Ui.B(done ? "#5A2422" : "#2E2424"), BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(Ui.RS + 2), Background = Ui.B(done ? "#2A1413" : Ui.Panel2), BorderBrush = Ui.B(done ? "#6A2826" : Ui.Line), BorderThickness = new Thickness(1),
                     Padding = new Thickness(14, 10, 14, 11), Margin = new Thickness(n == 1 ? 0 : 5, 0, n == 3 ? 0 : 5, 0),
                     Child = Ui.Stack(Ui.T($"CHAPTER {n}" + (save.Hardcore.Contains(id) ? " · HARDCORE" : ""), 10.5, done ? "#FF6A60" : Ui.Dim, Ui.Oswald),
                                      Ui.T(title, 15.5, done || save.Reached.Contains(id) ? "#FFFFFF" : Ui.Soft, Ui.Oswald).M(0, 2),
@@ -330,8 +328,8 @@ namespace ParasiteGames.Launcher.UI
                 var tile = new DockPanel();
                 var icon = new Border
                 {
-                    Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = Ui.B(have ? "#3A2A08" : "#1E1818"),
-                    BorderBrush = Ui.B(have ? "#8A6A1A" : "#2E2626"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top,
+                    Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = Ui.B(have ? "#3A2A08" : Ui.Panel2),
+                    BorderBrush = Ui.B(have ? "#8A6A1A" : Ui.Line2), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top,
                     Child = new TextBlock { Text = have ? "" : hide ? "" : "", FontFamily = Ui.Icons, FontSize = 15, Foreground = Ui.B(have ? Ui.Gold : Ui.Dim), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 };
                 DockPanel.SetDock(icon, Dock.Left);
@@ -346,8 +344,8 @@ namespace ParasiteGames.Launcher.UI
                                            Ui.T(hide ? (string.IsNullOrEmpty(a.Hint) ? "Keep playing to find it." : a.Hint) : a.Description, 11.5, have ? Ui.Soft : Ui.Dim, wrap: true).M(0, 2)));
                 var border = new Border
                 {
-                    Child = tile, CornerRadius = new CornerRadius(5), Padding = new Thickness(10, 9, 12, 10), Margin = new Thickness(0, 0, 8, 8),
-                    Background = Ui.B(have ? "#201A0C" : "#141010"), BorderBrush = Ui.B(have ? "#4A3A14" : "#241C1C"), BorderThickness = new Thickness(1),
+                    Child = tile, CornerRadius = new CornerRadius(Ui.RS + 2), Padding = new Thickness(10, 9, 12, 10), Margin = new Thickness(0, 0, 8, 8),
+                    Background = Ui.B(have ? "#201A0C" : "#140F11"), BorderBrush = Ui.B(have ? "#4A3A14" : Ui.Line), BorderThickness = new Thickness(1),
                 };
                 if (have && save.AchievedOn.TryGetValue(a.Id, out var when)) border.ToolTip = $"Unlocked {when:d MMMM yyyy, HH:mm}";
                 grid.Children.Add(border);
@@ -361,7 +359,7 @@ namespace ParasiteGames.Launcher.UI
         FrameworkElement TesterPart(Dictionary<string, object> p)
         {
             var sp = new StackPanel();
-            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#FF6A60"), Ui.Label("Testing")));
+            sp.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#FF6A60"), Ui.Eyebrow("Testing")));
             var t = p?.Obj("tester");
             if (t == null)
             {
@@ -383,7 +381,7 @@ namespace ParasiteGames.Launcher.UI
             sp.Children.Add(Ui.Row(12, Ui.T(month.Long("points").ToString("N0"), 40, "#FFFFFF", Ui.Oswald),
                                    Ui.Stack(Ui.Label("Points this month"), rank > 0 ? Ui.T($"#{rank} on the board", 13, Ui.Gold, Ui.Oswald) : Ui.T("Not on the board yet", 12, Ui.Dim)).M(0, 10)).M(0, 10));
             sp.Children.Add(Counts(month).M(0, 10));
-            sp.Children.Add(new Border { Height = 1, Background = Ui.B("#2A2020"), Margin = new Thickness(0, 16, 0, 14) });
+            sp.Children.Add(Ui.Divider(16, 14));
             sp.Children.Add(Ui.Label("All time"));
             sp.Children.Add(Ui.T($"{ever.Long("points"):N0} points", 20, "#FFFFFF", Ui.Oswald).M(0, 6));
             sp.Children.Add(Counts(ever).M(0, 8));
@@ -404,7 +402,7 @@ namespace ParasiteGames.Launcher.UI
             var head = new DockPanel();
             DockPanel.SetDock(report, Dock.Right);
             head.Children.Add(report);
-            head.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#FF6A60"), Ui.Label(S.MyBugs?.Count > 0 ? $"Your bug reports · {S.MyBugsOpen} open" : "Your bug reports")));
+            head.Children.Add(Ui.Row(8, Ui.Glyph("", 12, "#FF6A60"), Ui.Eyebrow(S.MyBugs?.Count > 0 ? $"Your bug reports · {S.MyBugsOpen} open" : "Your bug reports")));
             sp.Children.Add(head);
             if (S.MyBugs == null) { sp.Children.Add(Ui.T("Loading…", 13.5, Ui.Soft).M(0, 12)); return sp; }
             if (S.MyBugs.Count == 0)
@@ -415,7 +413,7 @@ namespace ParasiteGames.Launcher.UI
             foreach (var b in S.MyBugs.Take(8))
             {
                 var status = b.Str("status") ?? "open";
-                var pill = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 1, 7, 2), Background = Ui.B("#221A1A"), MinWidth = 96,
+                var pill = new Border { CornerRadius = new CornerRadius(999), Padding = new Thickness(9, 1, 9, 2), Background = Ui.B(Ui.Panel2), MinWidth = 96,
                                         Child = Ui.T((b.Str("label") ?? status).ToUpperInvariant(), 10.5, StatusColour(status), Ui.Oswald), VerticalAlignment = VerticalAlignment.Center };
                 var game = S.FindFamily(b.Str("game"))?.Name ?? b.Str("game");
                 var fixedIn = b.Str("fixed_in");
@@ -455,7 +453,7 @@ namespace ParasiteGames.Launcher.UI
             var g = new Grid { Height = 8 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, f), GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1 - f), GridUnitType.Star) });
-            var back = new Border { CornerRadius = new CornerRadius(4), Background = Ui.B("#2A2020") };
+            var back = new Border { CornerRadius = new CornerRadius(4), Background = Ui.B(Ui.Line) };
             Grid.SetColumnSpan(back, 2);
             g.Children.Add(back);
             g.Children.Add(new Border { CornerRadius = new CornerRadius(4), Background = Ui.B(colour) });

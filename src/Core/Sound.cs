@@ -57,11 +57,52 @@ namespace ParasiteGames.Launcher.Core
             Retarget();
         }
 
-        // Sets the fade's goal volume and (re)starts the timer that moves towards it.
+        // Sets the fade's goal volume and (re)starts the timer that moves towards it. The page's music steps aside while a
+        // soundtrack track is playing (Listen).
         static void Retarget()
         {
-            target = Muted || paused ? 0 : Volume;
+            target = Muted || paused || listen != null ? 0 : Volume;
+            if (listen != null) listen.Volume = Muted ? 0 : ListenVolume;
             fader.Start();
+        }
+
+        // ---- the soundtrack (1.8): one track at a time, streamed from the website, louder than the page music ----
+        static MediaPlayer listen;
+        static double ListenVolume => Math.Max(0.35, Math.Min(1, Volume * 2));
+        /// <summary>The soundtrack track playing now (its file name), or null.</summary>
+        public static string Listening { get; private set; }
+        /// <summary>A track started or stopped (the page redraws its play buttons).</summary>
+        public static event Action ListenChanged;
+        /// <summary>How far into the playing track, and how long it is (zero until it has opened).</summary>
+        public static TimeSpan ListenPosition => listen?.Position ?? TimeSpan.Zero;
+        public static TimeSpan ListenLength => listen != null && listen.NaturalDuration.HasTimeSpan ? listen.NaturalDuration.TimeSpan : TimeSpan.Zero;
+
+        /// <summary>Plays one soundtrack track (stopping any other); the page's music fades out until it ends or is stopped.</summary>
+        public static void Listen(string file, Uri url)
+        {
+            StopListening(quiet: true);
+            listen = new MediaPlayer { Volume = Muted ? 0 : ListenVolume };
+            var p = listen;
+            p.MediaEnded += (s, e) => { if (listen == p) StopListening(); };
+            p.MediaFailed += (s, e) => { Problem = $"{file}: {e.ErrorException?.Message}"; Log.Write("soundtrack " + Problem); if (listen == p) StopListening(); };
+            p.Open(url);
+            if (!paused) p.Play();
+            Listening = file;
+            Retarget();
+            ListenChanged?.Invoke();
+        }
+
+        /// <summary>Stops the soundtrack track, if one is playing; the page's music comes back.</summary>
+        public static void StopListening(bool quiet = false)
+        {
+            if (listen == null) return;
+            listen.Stop();
+            listen.Close();
+            listen = null;
+            Listening = null;
+            if (quiet) return;
+            Retarget();
+            ListenChanged?.Invoke();
         }
 
         // One tick of the fade (every 50 ms, 0.02 volume per tick: a full fade takes about 2.5 s). The new track rises to the target while
@@ -91,6 +132,7 @@ namespace ParasiteGames.Launcher.Core
         {
             if (paused == on) return;
             paused = on;
+            if (listen != null) { if (on) listen.Pause(); else listen.Play(); }
             Retarget();
         }
 

@@ -71,8 +71,9 @@ namespace ParasiteGames.Launcher.UI
             this.w = w;
             ring = new Border
             {
-                BorderBrush = Ui.B("#FFD25A4E"), BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(7), IsHitTestVisible = false,
-                Effect = new DropShadowEffect { Color = Color.FromRgb(0xFF, 0x4A, 0x3C), BlurRadius = 18, ShadowDepth = 0, Opacity = 0.9 },
+                // the website's focus ring: gold, a little outside the element, with corners between a button's and a card's
+                BorderBrush = Ui.B(Ui.GoldHi), BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(12), IsHitTestVisible = false,
+                Effect = new DropShadowEffect { Color = Color.FromRgb(0xF0, 0xC2, 0x4A), BlurRadius = 16, ShadowDepth = 0, Opacity = 0.55 },
                 Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
             };
             Panel.SetZIndex(ring, 9999);

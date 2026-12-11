@@ -48,7 +48,7 @@ namespace ParasiteGames.Launcher.Core
                 }
                 var list = new JumpList { ShowFrequentCategory = false, ShowRecentCategory = false };
                 foreach (var t in tasks) list.JumpItems.Add(t);
-                if (s.Find("rngquest") != null) list.JumpItems.Add(Task("RNG Quest codes", "--open codes", "The live codes, ready to copy"));
+                if (s.Find("rngquest") != null && !s.RngQuestPaused) list.JumpItems.Add(Task("RNG Quest codes", "--open codes", "The live codes, ready to copy"));
                 list.JumpItems.Add(Task("News", "--open news", "The latest news"));
                 list.JumpItems.Add(Task("Notifications", "--open inbox", "Every alert and new build"));
                 if (s.Api.Token != null) list.JumpItems.Add(Task("Your profile", "--open profile", "Your level, achievements and stats"));

@@ -25,17 +25,20 @@ namespace ParasiteGames.Launcher.UI
         /// <summary>The key of the edition being shown (a catalog entry). Set through <see cref="Open"/>.</summary>
         public string GameKey;
 
-        /// <summary>The selected tab: "overview", "gallery", "news", "build", or (RNG Quest) "you", "codes", "boards".</summary>
+        /// <summary>The selected tab: "overview", "gallery", "news", "build", (RNG Quest) "you", "codes", "boards", or (Blackthorn, 1.8)
+        /// "features", "chapters", "music", "faq".</summary>
         public string Tab = "overview";
 
         // The download bar on the main block; null when this game has no download or install running.
-        Border bar;
+        Grid bar;
         TextBlock barLeft, barRight;
 
         /// <param name="shell">The window that shows the page.</param>
         public GamePage(MainWindow shell) : base(shell)
         {
             S.XboxChanged += () => { if (Shell.Current == this && G?.Entry.IsXbox == true) { Refresh(); Progress(); } };
+            // The soundtrack's play buttons follow what's playing (a track ends, or another starts).
+            Sound.ListenChanged += () => { if (Shell.Current == this && Tab == "music") Refresh(true); };
             S.XboxSetUpWanted += g => Dialogs.XboxSetup(Shell, g);
         }
 
@@ -50,6 +53,11 @@ namespace ParasiteGames.Launcher.UI
         /// <summary>Light, so the art is easy to see.</summary>
         public override double Darkness => 0.2;
 
+        /// <summary>Smoke and veins on Blackthorn's page (the website's Blackthorn hero); none for other games.</summary>
+        public override double Veins => Blackthorn ? 0.35 : 0;
+
+        bool Blackthorn => F?.Key?.StartsWith("blackthorn") == true;
+
         /// <summary>RNG Quest gets the gold look, every other game the horror look.</summary>
         public override string Theme => F?.Key == "rngquest" ? "gold" : "horror";
 
@@ -61,7 +69,7 @@ namespace ParasiteGames.Launcher.UI
 
         // Common state, plus the game, the tab, how many news items are about it and how many pictures can be shown.
         // (The download bar and the Xbox card are not in here: they update themselves without a redraw.)
-        protected override string Signature() => AccessSig + "|" + GameKey + "|" + Tab + "|" + S.News.Count(About) + "|" + Pictures().Count
+        protected override string Signature() => AccessSig + "|" + GameKey + "|" + Tab + "|" + S.News.Count(About) + "|" + Pictures().Count + "|" + PlayingSig
             + (G?.Entry.IsXbox == true ? $"|{S.XboxSetUp}|{S.XboxLabel}|{S.XboxInstalled?.Version}|{S.XboxRunning}|{S.XboxJobKind}|{S.XboxJobVersion}|{S.XboxProblem}|{S.XboxLatest?.Version}|{S.XboxReady}|{S.XboxChecking}|{S.XboxBuilds?.Count}|{S.XboxConsoles.Count}" : "");
 
         /// <summary>Points the page at a game (and tab) before it is shown.</summary>
@@ -73,6 +81,8 @@ namespace ParasiteGames.Launcher.UI
             Tab = tab;
             // The BUILD tab only exists on the PC edition: if asked for from another edition, jump to the PC one (when the player may use it).
             if (Tab == "build" && G != null && !G.Entry.IsPc && !G.Entry.IsXbox && PcEdition() is Game pc) GameKey = pc.Key;
+            // A tab this edition doesn't have (CODES while RNG Quest is paused, say) opens the overview instead.
+            if (G != null && !TabsFor(G).Any(t => t.Item1 == Tab)) Tab = "overview";
             // Remember this edition as the one the game's cards and buttons start on next time.
             if (G != null) S.ChooseEdition(G);
         }
@@ -106,6 +116,8 @@ namespace ParasiteGames.Launcher.UI
         {
             var g = G;
             if (g == null) return;
+            // A tab this edition no longer has (the HEALTH tab after losing staff, TESTING after losing the role): the overview.
+            if (!TabsFor(g).Any(t => t.Item1 == Tab)) Tab = "overview";
             Shell.ShowBackdrop(this);
             Margin = new Thickness(56, 10, 56, 24);
             // Rows: back link | flexible gap | main block | tabs | tab card. The gap (star row) pushes the rest to the bottom
@@ -140,11 +152,11 @@ namespace ParasiteGames.Launcher.UI
             }
             SetRow(tabs, 3);
             Children.Add(tabs);
-            // The tab's content in a fixed 200 px card, so the main block above doesn't move when the tab changes.
+            // The tab's content in a fixed 214 px card, so the main block above doesn't move when the tab changes.
             // Long content scrolls inside. (Right padding is smaller to leave room for the scroll bar.)
             var content = TabContent(g);
-            var card = Ui.Card(content, new Thickness(20, 16, 12, 16), "#C4110D0D");
-            card.Height = 200;
+            var card = Ui.Card(content, new Thickness(24, 18, 14, 18), "#E6181214", Ui.RL);
+            card.Height = 214;
             SetRow(card, 4);
             Children.Add(card);
             if (entering) Ui.Enter(card, 120);
@@ -157,13 +169,20 @@ namespace ParasiteGames.Launcher.UI
             if (g.Key == "rngquest")
             {
                 yield return ("you", "YOU");
-                yield return ("codes", "CODES");
+                if (F?.Paused != true) yield return ("codes", "CODES");   // (1.8: the codes stopped with the game while it's rebuilt)
                 yield return ("boards", "LEADERBOARDS");
             }
+            if (Blackthorn) { yield return ("features", "FEATURES"); yield return ("chapters", "CHAPTERS"); yield return ("story", "STORY"); }
             var pics = Pictures().Count;
             yield return ("gallery", pics > 0 ? $"GALLERY  {pics}" : "GALLERY");
+            if (Blackthorn) yield return ("music", "MUSIC");
             yield return ("news", "NEWS");
+            if (Blackthorn) yield return ("faq", "FAQ");
             if (g.Entry.IsXbox ? S.HasAccess(g) : PcEdition() != null) yield return ("build", "BUILD");
+            // 1.8: the testers' hub, on Blackthorn's test builds (PC and Xbox), for testers
+            if (Blackthorn && (g.Entry.IsPc || g.Entry.IsXbox) && S.HasAccess(g)) yield return ("testing", "TESTING");
+            // 1.8: build health, for staff
+            if (Blackthorn && (g.Entry.IsPc || g.Entry.IsXbox) && S.Me.Bool("staff")) yield return ("health", "HEALTH");
         }
 
         // The main block, bottom-aligned over the art: edition pills (if several), tags, the title, tagline, stats, then the
@@ -180,20 +199,28 @@ namespace ParasiteGames.Launcher.UI
             var many = F?.Many == true;
             if (many) sp.Children.Add(Ui.EditionPills(S, F, g, ShowEdition).M(0, 0, 0, 18));
             // Tags: where it plays (left out when the pills already say), players now, and the player's access to a testers-only edition.
-            sp.Children.Add(Ui.Row(8,
-                many || e.IsXbox ? null : Ui.Chip(e.IsRoblox ? "" : "", e.IsRoblox ? "Roblox" + (e.Subtitle != null && e.Subtitle != "Roblox" ? " · " + e.Subtitle : "") : "Windows · " + (e.Subtitle ?? "PC"), "#CFC6BE"),
+            sp.Children.Add(Ui.Row(0,
+                F?.Paused == true ? Ui.Chip("\ue895", "Being rebuilt · back in spring 2027", Ui.GoldHi) : null,
+                many || e.IsXbox ? null : Ui.Chip(e.IsRoblox ? "" : "", e.IsRoblox ? "Roblox" + (e.Subtitle != null && e.Subtitle != "Roblox" ? " · " + e.Subtitle : "") : "Windows · " + (e.Subtitle ?? "PC"), Ui.Neutral),
                 e.IsRoblox && (g.Roblox?.Playing ?? 0) > 0 ? Ui.Chip("", $"{g.Roblox.Playing:N0} playing now", Ui.Green) : null,
                 e.TestersOnly ? (S.HasAccess(g) ? Ui.Chip("", access == AccessLevel.TesterOffline ? "Tester · offline" : "Tester access", Ui.Gold)
-                                                : Ui.Chip("", "Testers only", "#E05A50")) : null).M(0, 0, 0, 12));
-            var title = Ui.Heading(g.Name, 78);
+                                                : Ui.Chip("", "Testers only", Ui.Warn)) : null).M(0, 0, 0, 12));
+            // Blackthorn's name in the typed font (the website's Blackthorn page), other games in the heading font.
+            var title = Blackthorn ? Ui.T(g.Name, 86, Ui.Text, Ui.Elite) : Ui.Heading(g.Name, 78);
             title.Effect = Ui.Shadow(30, 0.85);
-            title.Margin = new Thickness(-3, 0, 0, -2);
+            title.Margin = new Thickness(-3, 0, 0, Blackthorn ? 2 : -2);
             sp.Children.Add(title);
-            if (!string.IsNullOrEmpty(e.Tagline)) sp.Children.Add(Ui.T(e.Tagline, 18, "#DDD3CA", Ui.Elite, wrap: true));
+            if (!string.IsNullOrEmpty(e.Tagline))
+            {
+                var tag = Blackthorn ? Ui.T(e.Tagline, 18, Ui.Body, Ui.Elite, wrap: true) : Ui.T(e.Tagline, 18, Ui.Body, wrap: true);
+                tag.Effect = Ui.Shadow(16, 0.8);
+                sp.Children.Add(tag);
+            }
 
             // Stats: Roblox's numbers, or for a PC build installed / latest / size / release date (the latest ones only for testers).
             var stats = new WrapPanel { Margin = new Thickness(0, 20, 0, 0) };
-            if (e.IsRoblox && g.Roblox != null)
+            if (F?.Paused == true) { }   // a paused game's numbers are the old game's: none shown
+            else if (e.IsRoblox && g.Roblox != null)
             {
                 stats.Children.Add(Ui.Stat(Ui.Compact(g.Roblox.Visits), "Visits"));
                 if (g.Roblox.LikePercent >= 0) stats.Children.Add(Ui.Stat($"{g.Roblox.LikePercent:0}%", "Likes"));
@@ -240,7 +267,9 @@ namespace ParasiteGames.Launcher.UI
             // left) over a 580 px bar. Progress() fills them in (called once now, then by the shell as the download moves).
             if (S.JobGame == g.Key || e.IsXbox && S.XboxJob != null)
             {
-                bar = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = Ui.B(e.Accent), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+                bar = Ui.ProgressBar(0, e.Accent ?? Ui.Red, 5);
+                bar.Width = 580;
+                bar.HorizontalAlignment = HorizontalAlignment.Left;
                 barLeft = Ui.T("Starting…", 12.5);
                 barRight = Ui.T("", 12, Ui.Soft);
                 var labels = new DockPanel { Margin = new Thickness(0, 18, 0, 7), Width = 580, HorizontalAlignment = HorizontalAlignment.Left };
@@ -248,12 +277,15 @@ namespace ParasiteGames.Launcher.UI
                 labels.Children.Add(barRight);
                 labels.Children.Add(barLeft);
                 sp.Children.Add(labels);
-                sp.Children.Add(new Grid { Width = 580, HorizontalAlignment = HorizontalAlignment.Left, Children = { new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = Ui.B("#2A2020") }, bar } });
+                sp.Children.Add(bar);
                 Progress();
             }
             else bar = null;
             var status = StatusLine(g, a, inst, b);
             if (!string.IsNullOrEmpty(status)) sp.Children.Add(Ui.T(status, 13.5, Ui.Soft, wrap: true).M(0, 14, 0, 0));
+            // 1.8: who's in a test build right now (testers see the names of those who share it)
+            if (Blackthorn && PlayingLine() is string playing)
+                sp.Children.Add(Ui.Row(8, Ui.Dot(Ui.Green, 8), Ui.T(playing, 13.5, Ui.Text)).M(0, 8, 0, 0));
             return sp;
         }
 
@@ -265,7 +297,7 @@ namespace ParasiteGames.Launcher.UI
             {
                 if (a.Kind == ActionKind.Update && S.XboxInstalled != null) return Ui.Btn("GhostButton", $"PLAY {S.XboxInstalled.Version}", async () => await S.StartOnXbox(g));
                 if (a.Kind == ActionKind.Running) return Ui.Btn("GhostButton", "STOP", async () => await S.StopOnXbox(g));
-                if (a.Kind == ActionKind.XboxSetUp) return Ui.Btn("GhostButton", "WHAT YOU NEED", () => S.OpenUrl("https://home.parasitegames.studio/help/#xbox-dev-mode"));
+                if (a.Kind == ActionKind.XboxSetUp) return Ui.Btn("GhostButton", "WHAT YOU NEED", () => S.OpenUrl(Ui.Site + "/help/#xbox-dev-mode"));
                 if (a.Kind == ActionKind.XboxCheck) return Ui.Btn("GhostButton", "XBOX SETTINGS", () => Dialogs.XboxSetup(Shell, g));
             }
             if (g.Entry.IsRoblox) return Ui.Btn("GhostButton", "ROBLOX PAGE", () => S.OpenUrl($"https://www.roblox.com/games/{g.Entry.Place}"));
@@ -323,6 +355,13 @@ namespace ParasiteGames.Launcher.UI
             switch (Tab)
             {
                 case "gallery": return Gallery(g);
+                case "features": return Features();
+                case "chapters": return Chapters();
+                case "music": return Soundtrack();
+                case "faq": return Faq();
+                case "story": return StoryTab();
+                case "testing": return Testing(g);
+                case "health": return Health();
                 case "news": return News(g);
                 case "build": return g.Entry.IsXbox ? XboxBuildTab(g) : BuildTab(g);
                 case "you": return RngYou();
@@ -345,7 +384,8 @@ namespace ParasiteGames.Launcher.UI
                 var about = g.Roblox?.Description ?? "Couldn't load the game's details from Roblox yet.";
                 var sp = new StackPanel();
                 sp.Children.Add(Ui.Label(g.Roblox?.Creator != null ? $"About · by {g.Roblox.Creator}" + (g.Roblox.Genre != null && g.Roblox.Genre != "All" ? $" · {g.Roblox.Genre}" : "") : "About", Ui.Dim).M(0, 0, 0, 8));
-                sp.Children.Add(Ui.Rich(about, 13.5, "#C9C0B9", 21));
+                sp.Children.Add(Ui.Rich(about, 14, Ui.Body, 22));
+                if (SiteLink() is UIElement l1) sp.Children.Add(l1);
                 return Scroll(sp);
             }
             if (!S.HasAccess(g))
@@ -354,9 +394,10 @@ namespace ParasiteGames.Launcher.UI
                 sp.Children.Add(Ui.Label("Closed test").M(0, 0, 0, 8));
                 sp.Children.Add(Ui.Rich($"**{g.Name}'s PC test** is for members of the ParasiteGames Discord with the **{S.Me.Str("tester_role", "Blackthorn Tester")}** role. " +
                                         $"Apply in **#{S.ApplyChannel}** (the Blackthorn tester button). Once you're approved, the build unlocks here by itself.\n\n" +
-                                        "Test builds are confidential: please don't share them or post footage outside the server.", 13.5, "#C9C0B9", 21));
+                                        "Test builds are confidential: please don't share them or post footage outside the server.", 14, Ui.Body, 22));
                 var links = Ui.Row(10, Ui.Btn("SmallButton", "OPEN #" + S.ApplyChannel.ToUpperInvariant(), () => S.OpenUrl(S.ApplyUrl)),
-                                       Ui.Btn("SmallButton", "JOIN THE SERVER", () => S.OpenUrl(S.Invite)));
+                                       Ui.Btn("SmallButton", "JOIN THE SERVER", () => S.OpenUrl(S.Invite)),
+                                       Blackthorn ? Ui.Btn("SmallButton", "HOW TESTING WORKS", () => S.OpenUrl(Ui.Site + "/testers/")) : null);
                 sp.Children.Add(links.M(0, 14));
                 return Scroll(sp);
             }
@@ -366,20 +407,408 @@ namespace ParasiteGames.Launcher.UI
                 var xbox = new StackPanel();
                 xbox.Children.Add(Ui.Label(xb != null ? $"What's new in Xbox {xb.Version}" : "Release notes").M(0, 0, 0, 8));
                 xbox.Children.Add(Ui.Rich(string.IsNullOrWhiteSpace(xb?.Notes) ? (xb != null ? "No notes for this build." : S.XboxChecking ? "Checking for the latest Xbox build…" : "No Xbox build is out yet.") : xb.Notes,
-                                          13.5, "#C9C0B9", 21));
+                                          14, Ui.Body, 22));
+                if (SiteLink() is UIElement l2) xbox.Children.Add(l2);
                 return Scroll(xbox);
             }
             S.Builds.TryGetValue(g.Key, out var b);
             var box = new StackPanel();
             box.Children.Add(Ui.Label(b != null ? $"What's new in {b.Version}" : "Release notes").M(0, 0, 0, 8));
             box.Children.Add(Ui.Rich(string.IsNullOrWhiteSpace(b?.Notes) ? (b != null ? "No notes for this build." : S.BuildProblems.TryGetValue(g.Key, out var why) ? why : "Checking for the latest build…") : b.Notes,
-                                     13.5, "#C9C0B9", 21));
+                                     14, Ui.Body, 22));
+            if (SiteLink() is UIElement l3) box.Children.Add(l3);
             return Scroll(box);
+        }
+
+        // "More on the website": the game's own page on the studio's website (null for a game the website has no page for).
+        UIElement SiteLink()
+        {
+            var path = F?.Key == "rngquest" ? "/games/rng-quest/" : Blackthorn ? "/games/blackthorn/" : null;
+            if (path == null) return null;
+            return Ui.Btn("LinkButton", Ui.IconText("\ue8a7", "More about " + F.Name + " on the website", 12.5), () => S.OpenUrl(Ui.Site + path)).M(-7, 12);
         }
 
         // GALLERY: one scrolling row of 262 x 147 tiles. Pictures open in the viewer (only the stills are paged through);
         // a video tile opens its link in the browser. Thumbnails load in the background. Pictures the player may not see
         // (the test build's, for non-testers) become one "N more" tile at the end.
+        // ---- Blackthorn's showcase tabs (1.8): the website's Blackthorn page, in the launcher (content: Studio.cs) ----
+
+        // The bundled showcase pictures, decoded small once and kept.
+        static readonly Dictionary<string, ImageSource> Shows = new Dictionary<string, ImageSource>();
+        static ImageSource Show(string file)
+        {
+            if (!Shows.TryGetValue(file, out var img)) Shows[file] = img = Images.Bundled(file, 480);
+            return img;
+        }
+
+        // A strip of cards that scrolls sideways (the tab card is a fixed height), like the gallery.
+        static FrameworkElement Strip(StackPanel row) =>
+            new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Center };
+
+        // FEATURES: what you do in the full game, a card each: its picture on the left, the words on the right.
+        FrameworkElement Features()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var f in Studio.Features)
+            {
+                var grid = new Grid { Width = 330, Height = 156 };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(128) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition());
+                grid.Children.Add(new Border { CornerRadius = new CornerRadius(Ui.RS + 1, 0, 0, Ui.RS + 1), Background = new ImageBrush(Show(f.Picture)) { Stretch = Stretch.UniformToFill } });
+                var words = Ui.Stack(Ui.T(f.Title.ToUpperInvariant(), 16, Ui.Text, Ui.Oswald, bold: true, wrap: true), Ui.T(f.Text, 12.5, Ui.Soft, wrap: true).M(0, 6));
+                words.Margin = new Thickness(14, 12, 12, 10);
+                Grid.SetColumn(words, 1);
+                grid.Children.Add(words);
+                row.Children.Add(new Border { Child = grid, CornerRadius = new CornerRadius(Ui.RS + 2), Background = Ui.B(Ui.Panel2), BorderBrush = Ui.B(Ui.Line), BorderThickness = new Thickness(1),
+                                              Margin = new Thickness(0, 0, 12, 0) });
+            }
+            return Strip(row);
+        }
+
+        // CHAPTERS: the website's chapter cards (picture, a red label, the name, a line); the next one dimmed with its date.
+        // A chapter that's out opens the story so far on the website (spoilers stay hidden until opened there).
+        FrameworkElement Chapters()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var c in Studio.Chapters)
+            {
+                var soon = c.Soon != null;
+                var card = new Grid { Width = 268, Height = 156, Margin = new Thickness(0, 0, 12, 0), Cursor = soon ? null : Cursors.Hand };
+                card.Clip = new RectangleGeometry(new Rect(0, 0, 268, 156), Ui.RS + 2, Ui.RS + 2);
+                var art = new Border { Background = new ImageBrush(Show(c.Picture)) { Stretch = Stretch.UniformToFill }, Opacity = soon ? 0.45 : 1,
+                                       RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
+                card.Children.Add(art);
+                card.Children.Add(new Border { Background = new LinearGradientBrush(Color.FromArgb(0x10, 11, 8, 9), Color.FromArgb(0xF0, 11, 8, 9), 90) });
+                var words = Ui.Stack(Ui.Eyebrow(soon ? $"{c.Label} · {c.Soon}" : c.Label, soon ? Ui.GoldHi : Ui.RedHi, 11),
+                                     Ui.T(c.Title.ToUpperInvariant(), 19, Ui.Text, Ui.Oswald, bold: true).M(0, 4),
+                                     Ui.T(c.Text, 12.5, Ui.Soft, wrap: true).M(0, 2));
+                words.Margin = new Thickness(14, 0, 14, 12);
+                words.VerticalAlignment = VerticalAlignment.Bottom;
+                card.Children.Add(words);
+                card.Children.Add(new Border { CornerRadius = new CornerRadius(Ui.RS + 2), BorderThickness = new Thickness(1), BorderBrush = Ui.B(Ui.Line), IsHitTestVisible = false });
+                if (!soon)
+                {
+                    card.MouseEnter += (s, x) => Ui.Grow(art, 1.06);
+                    card.MouseLeave += (s, x) => Ui.Grow(art, 1);
+                    card.MouseLeftButtonUp += (s, x) => S.OpenUrl(Ui.Site + "/games/blackthorn/story/");
+                    card.ToolTip = "The story so far, on the website (spoilers hidden until you open them)";
+                }
+                System.Windows.Automation.AutomationProperties.SetName(card, c.Label + ": " + c.Title);
+                row.Children.Add(card);
+            }
+            return Strip(row);
+        }
+
+        // MUSIC: Blackthorn's soundtrack, streamed from the website, one track at a time (the page's own music steps aside).
+        // Two columns of three; the playing track shows how far it is (Tick moves it).
+        TextBlock listenTime;
+        FrameworkElement Soundtrack()
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            for (var r = 0; r < 3; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            listenTime = null;
+            for (var i = 0; i < Studio.Tracks.Length; i++)
+            {
+                var t = Studio.Tracks[i];
+                var on = Sound.Listening == t.File;
+                var btn = Ui.Btn("LinkButton", Ui.Glyph(on ? "\uE71A" : "\uE768", 14, on ? Ui.Text : Ui.RedHi), () =>
+                {
+                    if (Sound.Listening == t.File) Sound.StopListening(); else Sound.Listen(t.File, t.Url);
+                }, on ? "Stop" : "Play " + t.Title);
+                btn.Width = 40;
+                btn.Height = 40;
+                btn.Background = Ui.B(on ? Ui.Red : Ui.Panel2);
+                System.Windows.Automation.AutomationProperties.SetName(btn, (on ? "Stop " : "Play ") + t.Title);
+                var title = Ui.Row(10, Ui.T($"{i + 1:00}", 12, Ui.Dim, Ui.Oswald).M(0, 3), Ui.T(t.Title.ToUpperInvariant(), 15.5, on ? Ui.Text : Ui.Text, Ui.Oswald, bold: true));
+                var line = Ui.T(t.Text, 12.5, Ui.Soft);
+                if (on) { listenTime = Ui.T("Starting…", 12.5, Ui.RedHi); line = listenTime; }
+                var cell = Ui.Row(14, btn, Ui.Stack(title, line.M(0, 2)));
+                cell.Margin = new Thickness(0, 0, 18, 10);
+                Grid.SetColumn(cell, i % 2);
+                Grid.SetRow(cell, i / 2);
+                grid.Children.Add(cell);
+            }
+            Tick();
+            return Scroll(Ui.Stack(grid, Ui.T("Streamed from the website. © ParasiteGames: please don't re-upload these.", 11.5, Ui.Dim).M(0, 2)));
+        }
+
+        /// <summary>Once a second: how far the soundtrack track has played.</summary>
+        public override void Tick()
+        {
+            if (listenTime == null || Sound.Listening == null) return;
+            var at = Sound.ListenPosition;
+            var len = Sound.ListenLength;
+            listenTime.Text = len > TimeSpan.Zero ? $"Playing · {at:m\\:ss} of {len:m\\:ss}" : "Starting…";
+        }
+
+        // ---- TESTING (1.8): the testers' hub: what's new since the last build you saw (and what to test in the newest), the known
+        // issues, and this month's tester board. Its data is fetched when the tab opens (at most every 2 minutes) and the tab
+        // redraws when it arrives.
+        List<BuildInfo> hubBuilds;
+        Dictionary<string, object> hubKnown;
+        List<Dictionary<string, object>> hubBoard;
+        string hubKey, seenKey, seenBefore;
+        DateTime hubAt;
+        bool hubLoading;
+
+        async void LoadHub(Game g)
+        {
+            hubKey = g.Key;
+            hubAt = DateTime.Now;
+            hubLoading = true;
+            var builds = g.Entry.IsXbox ? S.XboxBuilds?.Select(BuildInfo.From).ToList() : await S.ListBuilds(g);
+            hubKnown = await S.KnownIssues();
+            hubBoard = await S.TesterBoard();
+            if (S.MyProfile == null) await S.LoadProfile();
+            hubBuilds = builds?.Where(b => !b.Nightly).ToList();
+            hubLoading = false;
+            // Seen now: next time, only builds newer than this one are NEW.
+            var newest = hubBuilds?.FirstOrDefault()?.Version;
+            if (newest != null) { S.Settings.SeenBuilds[g.Key] = newest; S.Settings.Save(); }
+            if (Shell.Current == this && Tab == "testing") Refresh(true);
+        }
+
+        // Is version a newer than b? (1.0.14.0 > 1.0.9.0; anything is newer than nothing.)
+        static bool Newer(string a, string b) =>
+            b == null || (Version.TryParse(a, out var va) && Version.TryParse(b, out var vb) ? va > vb : string.CompareOrdinal(a, b) > 0);
+
+        // The "what to test" part of a build's notes: the lines under a heading that mentions testing ("## What to test",
+        // "**Please test:**"), up to the next heading. Null when the notes don't have one.
+        static string WhatToTest(string notes)
+        {
+            if (string.IsNullOrWhiteSpace(notes)) return null;
+            var lines = notes.Replace("\r", "").Split('\n');
+            var start = Array.FindIndex(lines, l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\s*(#{1,3}\s*|\*\*)?(what to test|please test|test this|to test)", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            if (start < 0) return null;
+            var take = lines.Skip(start + 1).TakeWhile(l => !l.TrimStart().StartsWith("#") && !(l.TrimStart().StartsWith("**") && l.TrimEnd().EndsWith("**"))).Where(l => l.Trim().Length > 0).Take(6);
+            var text = string.Join("\n", take);
+            return text.Length == 0 ? null : text;
+        }
+
+        FrameworkElement Testing(Game g)
+        {
+            if (hubKey != g.Key || DateTime.Now - hubAt > TimeSpan.FromMinutes(2)) LoadHub(g);
+            if (seenKey != g.Key) { seenKey = g.Key; seenBefore = S.Settings.SeenBuilds.Str(g.Key); }
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.85, GridUnitType.Star) });
+
+            // what's new since the last build you saw here, and what to test in the newest
+            var news = new StackPanel();
+            var fresh = hubBuilds?.Where(b => Newer(b.Version, seenBefore)).ToList() ?? new List<BuildInfo>();
+            news.Children.Add(Ui.Row(10, Ui.Eyebrow("What's new"), fresh.Count > 0 && seenBefore != null ? Ui.Chip(null, $"{fresh.Count} new since {seenBefore}", Ui.GoldHi) : null));
+            if (hubBuilds == null)
+                news.Children.Add(Ui.T(hubLoading ? "Loading the builds…" : "Can't load the builds right now.", 13, Ui.Soft).M(0, 10));
+            else
+            {
+                var test = WhatToTest(hubBuilds.FirstOrDefault()?.Notes);
+                if (test != null)
+                    news.Children.Add(new Border
+                    {
+                        Margin = new Thickness(0, 10, 0, 4), Padding = new Thickness(12, 9, 12, 10), CornerRadius = new CornerRadius(Ui.RS), Background = Ui.B("#2A1413"),
+                        BorderBrush = Ui.B("#6A2826"), BorderThickness = new Thickness(1),
+                        Child = Ui.Stack(Ui.Eyebrow($"Please test in {hubBuilds[0].Version}", Ui.Warn, 11), Ui.Rich(test, 13, Ui.Text, 19).M(0, 6)),
+                    });
+                foreach (var b in hubBuilds.Take(4))
+                {
+                    var isNew = seenBefore != null && Newer(b.Version, seenBefore);
+                    var when = DateTime.TryParse(b.Published, null, DateTimeStyles.RoundtripKind, out var pub) ? Ui.Ago(pub.ToLocalTime()) : "";
+                    news.Children.Add(Ui.Row(8, Ui.T(b.Version, 15, Ui.Text, Ui.Oswald, bold: true), isNew ? Ui.Chip(null, "New", Ui.GoldHi) : null, Ui.T(when, 12, Ui.Dim).M(0, 3)).M(0, 12, 0, 2));
+                    var notes = Ui.Rich(string.IsNullOrWhiteSpace(b.Notes) ? "No notes for this build." : b.Notes, 13, Ui.Body, 19);
+                    news.Children.Add(new Border { Child = notes, MaxHeight = isNew ? 400 : 58, ClipToBounds = true });
+                }
+            }
+            var c1 = Scroll(news);
+            c1.Margin = new Thickness(0, 0, 18, 0);
+            grid.Children.Add(c1);
+
+            // the known issues: still open or confirmed, the player's own marked; a click opens its thread in Discord
+            var known = new StackPanel();
+            var issues = hubKnown?.Arr("issues") ?? new List<Dictionary<string, object>>();
+            var forGame = issues.Where(i => (i.Str("game") ?? "").StartsWith("blackthorn") || i.Str("game") == null).ToList();
+            known.Children.Add(Ui.Row(10, Ui.Eyebrow("Known issues"), hubKnown != null ? Ui.Chip(null, $"{forGame.Count} open", forGame.Count > 0 ? Ui.Warn : Ui.Green) : null));
+            if (hubKnown == null)
+                known.Children.Add(Ui.T(hubLoading ? "Loading…" : "Can't load the known issues right now.", 13, Ui.Soft).M(0, 10));
+            else if (forGame.Count == 0)
+                known.Children.Add(Ui.T("Nothing open right now. Found something? Report it: it lands here for every tester.", 13, Ui.Soft, wrap: true).M(0, 10));
+            foreach (var i in forGame.Take(12))
+            {
+                var confirmed = i.Str("status") == "confirmed";
+                var row = new DockPanel { Margin = new Thickness(0, 10, 6, 0), Cursor = i.Str("url") != null ? Cursors.Hand : null, Background = Brushes.Transparent };
+                var tag = Ui.Chip(null, i.Str("label", "Open"), confirmed ? "#F0A050" : Ui.GoldHi);
+                tag.VerticalAlignment = VerticalAlignment.Top;
+                DockPanel.SetDock(tag, Dock.Left);
+                row.Children.Add(tag);
+                row.Children.Add(Ui.Stack(Ui.T(i.Str("title", "A bug"), 13.5, Ui.Text, wrap: true),
+                                          i.Bool("mine") ? Ui.T("Yours", 11.5, Ui.GoldHi, Ui.Oswald).M(0, 2) : null));
+                if (i.Str("url") != null) { var u = i.Str("url"); row.MouseLeftButtonUp += (s, x) => S.OpenUrl(u); row.ToolTip = "Open its thread in Discord"; }
+                known.Children.Add(row);
+            }
+            var c2 = Scroll(known);
+            c2.Margin = new Thickness(0, 0, 18, 0);
+            Grid.SetColumn(c2, 1);
+            grid.Children.Add(c2);
+
+            // this month's tester board (testers with a public profile, like the website) and the player's own points
+            var board = new StackPanel();
+            board.Children.Add(Ui.Eyebrow("Tester board"));
+            var month = S.MyProfile?.Obj("tester")?.Obj("month");
+            if (month != null)
+                board.Children.Add(Ui.Row(8, Ui.T(month.Long("points").ToString("N0"), 26, Ui.Text, Ui.Oswald),
+                    Ui.T(month.Long("rank") > 0 ? $"points this month · #{month.Long("rank")}" : "points this month", 12.5, Ui.Soft).M(0, 11)).M(0, 6));
+            if (hubBoard == null)
+                board.Children.Add(Ui.T(hubLoading ? "Loading…" : "Can't load the board right now.", 13, Ui.Soft).M(0, 8));
+            else if (hubBoard.Count == 0)
+                board.Children.Add(Ui.T("No public tester profiles yet.", 13, Ui.Soft).M(0, 8));
+            var n = 0;
+            foreach (var t in (hubBoard ?? new List<Dictionary<string, object>>()).Take(5))
+            {
+                n++;
+                var line = new DockPanel { Margin = new Thickness(0, 6, 4, 0) };
+                var pts = Ui.T($"{t.Long("tester_points")}", 13.5, Ui.Text, Ui.Oswald);
+                DockPanel.SetDock(pts, Dock.Right);
+                line.Children.Add(pts);
+                line.Children.Add(Ui.Row(8, Ui.T($"{n}", 13, n == 1 ? Ui.GoldHi : Ui.Dim, Ui.Oswald), Ui.T(t.Str("name", "?"), 13.5, Ui.Body)));
+                board.Children.Add(line);
+            }
+            var report = Ui.Btn("SmallButton", Ui.IconText("\uEBE8", "REPORT A BUG", 12.5), () => Dialogs.BugReport(Shell, g));
+            System.Windows.Automation.AutomationProperties.SetName(report, "REPORT A BUG");
+            report.HorizontalAlignment = HorizontalAlignment.Left;
+            board.Children.Add(report.M(0, 12));
+            var c3 = Scroll(board);
+            Grid.SetColumn(c3, 2);
+            grid.Children.Add(c3);
+            return grid;
+        }
+
+        // ---- HEALTH (1.8, staff): each build side by side: testers who downloaded and played it, hours, crashes, bug reports,
+        // stutters an hour (the game's own log), feedback; arrows say whether a build is better or worse than the one before.
+        Dictionary<string, object> health;
+        DateTime healthAt;
+        bool healthLoading;
+
+        async void LoadHealth()
+        {
+            healthAt = DateTime.Now;
+            healthLoading = true;
+            health = await S.BuildHealth();
+            healthLoading = false;
+            if (Shell.Current == this && Tab == "health") Refresh(true);
+        }
+
+        FrameworkElement Health()
+        {
+            if (DateTime.Now - healthAt > TimeSpan.FromMinutes(2)) LoadHealth();
+            var sp = new StackPanel();
+            if (health == null)
+            {
+                sp.Children.Add(Ui.Eyebrow("Build health"));
+                sp.Children.Add(Ui.T(healthLoading ? "Loading the numbers…" : "Can't load the numbers right now (staff only).", 13, Ui.Soft).M(0, 10));
+                return Scroll(sp);
+            }
+            var rows = health.Arr("rows");
+            var have = health.Get("have") as System.Collections.IEnumerable;
+            var behind = (health.Get("behind") as System.Collections.IEnumerable)?.Cast<object>().Select(x => x.ToString()).ToList() ?? new List<string>();
+            var haveN = have?.Cast<object>().Count() ?? 0;
+            var head = $"Newest {health.Str("newest") ?? "-"}: {haveN} of {health.Long("testers")} testers have it" + (behind.Count > 0 ? $" · not yet: {string.Join(", ", behind.Take(6))}{(behind.Count > 6 ? $" and {behind.Count - 6} more" : "")}" : "")
+                       + $" · {health.Long("playing")} playing now";
+            sp.Children.Add(Ui.Row(10, Ui.Eyebrow("Build health"), Ui.T(head, 12.5, Ui.Soft)).M(0, 0, 0, 10));
+            // the table: one row a build, newest first, in columns
+            var cols = new[] { ("Build", 1.1), ("Testers", 0.9), ("Hours", 0.6), ("Crashes", 0.8), ("Bugs", 0.8), ("Stutters / h", 1.0), ("Fun", 0.55), ("Scary", 0.6), ("Ran smooth", 0.85) };
+            var grid = new Grid();
+            foreach (var (_, w) in cols) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) });
+            void Cell(int r, int c, UIElement el) { Grid.SetRow(el, r); Grid.SetColumn(el, c); grid.Children.Add(el); }
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (var c = 0; c < cols.Length; c++) Cell(0, c, Ui.Label(cols[c].Item1, Ui.Dim, 10.5).M(0, 0, 0, 6));
+            // a value with an arrow against the build before it (lower is better for crashes and stutters)
+            UIElement Trend(string text, double? now, double? before, bool lowerBetter = true)
+            {
+                var t = Ui.T(text, 13.5, Ui.Text);
+                if (now == null || before == null || Math.Abs(now.Value - before.Value) < 0.05) return t;
+                var worse = lowerBetter ? now > before : now < before;
+                return Ui.Row(5, t, Ui.T(worse ? "▲" : "▼", 10.5, worse ? Ui.Warn : Ui.Green).M(0, 3));
+            }
+            double? Rate(Dictionary<string, object> r) => r.Num("hours") > 0 ? r.Num("crashes") / r.Num("hours") : (double?)null;
+            double? Stut(Dictionary<string, object> r) => r.Get("stutters_per_hour") == null ? (double?)null : r.Num("stutters_per_hour");
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                var older = i + 1 < rows.Count ? rows[i + 1] : null;
+                var rr = i + 1;
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var ran = r.Obj("ran") ?? new Dictionary<string, object>();
+                var ranTotal = ran.Values.Sum(v => Convert.ToDouble(v));
+                var smooth = ranTotal > 0 ? ran.Num("smooth") / ranTotal : (double?)null;
+                Cell(rr, 0, Ui.T(r.Str("version"), 14, i == 0 ? Ui.GoldHi : Ui.Text, Ui.Oswald, bold: i == 0).M(0, 5));
+                Cell(rr, 1, Ui.T($"{r.Long("players")} / {r.Long("downloads")}", 13.5, Ui.Text).M(0, 5));
+                Cell(rr, 2, Ui.T($"{r.Num("hours"):0.#}", 13.5, Ui.Text).M(0, 5));
+                Cell(rr, 3, ((FrameworkElement)Trend($"{r.Long("crashes")}", Rate(r), older == null ? null : Rate(older))).M(0, 5));
+                Cell(rr, 4, Ui.T($"{r.Long("bugs")}" + (r.Long("bugs_open") > 0 ? $" ({r.Long("bugs_open")} open)" : ""), 13.5, r.Long("bugs_open") > 0 ? Ui.Warn : Ui.Text).M(0, 5));
+                Cell(rr, 5, ((FrameworkElement)Trend(Stut(r) is double s ? $"{s:0.#}" + (r.Long("worst_ms") > 0 ? $"  ·  worst {r.Long("worst_ms")} ms" : "") : "-",
+                                                     Stut(r), older == null ? null : Stut(older))).M(0, 5));
+                Cell(rr, 6, Ui.T(r.Get("fun") == null ? "-" : $"{r.Num("fun"):0.0}", 13.5, Ui.Text).M(0, 5));
+                Cell(rr, 7, Ui.T(r.Get("scary") == null ? "-" : $"{r.Num("scary"):0.0}", 13.5, Ui.Text).M(0, 5));
+                Cell(rr, 8, Ui.T(smooth == null ? "-" : $"{smooth * 100:0}%" + $"  ({r.Long("feedback")})", 13.5, Ui.Text).M(0, 5));
+            }
+            sp.Children.Add(grid);
+            sp.Children.Add(Ui.T("Testers: played / downloaded. Stutters: frames over 48 ms the game logged (at most one a second), per hour played through the launcher. " +
+                                 "Fun and scary: the feedback forms' averages (1 to 5). Ran smooth: the share of forms that said so (how many forms). ▲ worse, ▼ better than the build before.",
+                                 11.5, Ui.Dim, wrap: true).M(0, 10));
+            return Scroll(sp);
+        }
+
+        // STORY (1.8): the story so far, as on the website, following the player's own save on this PC: the prologue for everyone,
+        // and each chapter once it's finished (or a later one reached). A chapter not played yet stays hidden until "Show it anyway".
+        readonly HashSet<string> storyShown = new HashSet<string>();
+        FrameworkElement StoryTab()
+        {
+            var save = BlackthornProgress.Read();
+            bool Played(string id)
+            {
+                if (save == null) return false;
+                if (save.Completed.Contains(id)) return true;
+                var i = Array.FindIndex(BlackthornProgress.Chapters, c => c.Id == id);
+                return BlackthornProgress.Chapters.Skip(i + 1).Any(c => save.Reached.Contains(c.Id));
+            }
+            var sp = new StackPanel();
+            sp.Children.Add(Ui.T(save == null ? "Spoilers follow your progress: no Blackthorn save on this PC yet, so only the prologue shows. Play first if you can."
+                                              : "Spoilers follow your progress on this PC: a chapter shows once you've finished it.", 12.5, Ui.Dim, wrap: true).M(0, 0, 0, 10));
+            foreach (var part in Studio.Story)
+            {
+                var open = part.Id == null || Played(part.Id) || storyShown.Contains(part.Id);
+                sp.Children.Add(Ui.Row(10, Ui.Eyebrow(part.Label, part.Id == null || Played(part.Id) ? Ui.RedHi : Ui.Dim, 11.5),
+                                       Ui.T(part.Title.ToUpperInvariant(), 17, Ui.Text, Ui.Oswald, bold: true)).M(0, 8, 0, 6));
+                if (open)
+                    foreach (var p in part.Text) sp.Children.Add(Ui.Rich(p, 13.5, Ui.Body, 21).M(0, 0, 0, 8));
+                else
+                {
+                    var id = part.Id;
+                    sp.Children.Add(Ui.Row(12, Ui.Glyph("\uE72E", 12, Ui.Dim), Ui.T($"Finish {part.Label} to read it here.", 13, Ui.Soft),
+                                           Ui.Btn("LinkButton", "Show it anyway (spoilers)", () => { storyShown.Add(id); Refresh(true); })).M(0, 0, 0, 8));
+                }
+            }
+            sp.Children.Add(Ui.Row(10, Ui.Eyebrow("Next", Ui.GoldHi, 11.5), Ui.T("CHAPTER FOUR: THE LAST PATIENT", 17, Ui.Text, Ui.Oswald, bold: true)).M(0, 10, 0, 6));
+            sp.Children.Add(Ui.T("What's waiting at the end of the long table, whether Iris is still alive, and what happened to Harrow. Testers play new chapters first, here in the launcher.",
+                                 13.5, Ui.Body, wrap: true));
+            return Scroll(sp);
+        }
+
+        // FAQ: good to know, question by question.
+        FrameworkElement Faq()
+        {
+            var sp = new StackPanel();
+            foreach (var q in Studio.Faq)
+            {
+                sp.Children.Add(Ui.T(q.Q, 14.5, Ui.Text, bold: true, wrap: true));
+                sp.Children.Add(Ui.T(q.A, 13.5, Ui.Body, wrap: true).M(0, 4, 0, 14));
+            }
+            sp.Children.Add(Ui.Btn("LinkButton", Ui.IconText("\uE8A7", "All about testing, on the website", 12.5), () => S.OpenUrl(Ui.Site + "/testers/")).M(-7, 0));
+            return Scroll(sp);
+        }
+
         FrameworkElement Gallery(Game g)
         {
             var pics = Pictures();
@@ -392,9 +821,9 @@ namespace ParasiteGames.Launcher.UI
             {
                 var it = pics[i];
                 var k = i;   // copy for the lambdas below
-                var tile = new Grid { Width = 262, Height = 147, Margin = new Thickness(0, 0, 14, 0), Cursor = Cursors.Hand, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
-                tile.Clip = new RectangleGeometry(new Rect(0, 0, 262, 147), 8, 8);
-                var pic = new Border { Background = Ui.B("#1A1414") };
+                var tile = new Grid { Width = 280, Height = 158, Margin = new Thickness(0, 0, 14, 0), Cursor = Cursors.Hand, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
+                tile.Clip = new RectangleGeometry(new Rect(0, 0, 280, 158), Ui.RS + 2, Ui.RS + 2);
+                var pic = new Border { Background = Ui.B(Ui.Panel2) };
                 tile.Children.Add(pic);
                 Load(pic, it.Thumb, it.NeedsSession);
                 if (it.IsVideo)
@@ -409,8 +838,8 @@ namespace ParasiteGames.Launcher.UI
                 if (!string.IsNullOrEmpty(it.Caption))
                     tile.Children.Add(new Border
                     {
-                        VerticalAlignment = VerticalAlignment.Bottom, Background = Ui.B("#C0000000"), Padding = new Thickness(10, 5, 10, 6),
-                        Child = Ui.T(it.Caption, 12, Ui.Text),
+                        VerticalAlignment = VerticalAlignment.Bottom, Background = new LinearGradientBrush(Color.FromArgb(0x00, 11, 8, 9), Color.FromArgb(0xE6, 11, 8, 9), 90),
+                        Padding = new Thickness(12, 18, 12, 8), Child = Ui.T(it.Caption, 12.5, Ui.Text),
                     });
                 // Hover grows the tile a little; handlers belong to the tile and go with it when the page redraws.
                 tile.MouseEnter += (s, x) => Ui.Grow(tile, 1.04);
@@ -428,7 +857,7 @@ namespace ParasiteGames.Launcher.UI
                 var test = F.Editions.First(x => !S.HasAccess(x));
                 row.Children.Add(new Border
                 {
-                    Width = 262, Height = 147, CornerRadius = new CornerRadius(8), Background = Ui.B("#A0110D0D"), BorderBrush = Ui.B("#3A2E2E"), BorderThickness = new Thickness(1),
+                    Width = 280, Height = 158, CornerRadius = new CornerRadius(Ui.RS + 2), Background = Ui.B(Ui.Panel2), BorderBrush = Ui.B(Ui.Line2), BorderThickness = new Thickness(1),
                     Child = Ui.Stack(Ui.Glyph("", 20, Ui.Soft).M(0, 0, 0, 10), Ui.T($"{locked} more from the {test.Entry.Edition}", 14, Ui.Text, Ui.Oswald),
                                      Ui.T("For testers", 12, Ui.Dim)).M(20, 34, 20, 0),
                 });
@@ -646,7 +1075,7 @@ namespace ParasiteGames.Launcher.UI
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var pic = new Border { Width = 312, Height = 164, CornerRadius = new CornerRadius(6), Background = Ui.B("#1A1414"), Cursor = Cursors.Hand };
+            var pic = new Border { Width = 312, Height = 164, CornerRadius = new CornerRadius(Ui.RS), Background = Ui.B(Ui.Panel2), Cursor = Cursors.Hand };
             var side = Ui.Stack(Ui.Label("Your RNG Quest card"), Ui.T($"{linked.Str("display")} (@{linked.Str("name")})", 18, "#FFFFFF", Ui.Oswald).M(0, 6),
                                 Ui.T("Level, clan and best weapons, from your RNG Quest save. The same card as /card in Discord.", 12.5, Ui.Soft, wrap: true).M(0, 4),
                                 Ui.Row(8, Ui.Btn("SmallButton", "REFRESH", () => LoadCard(pic, side: null, fresh: true)),
@@ -795,7 +1224,7 @@ namespace ParasiteGames.Launcher.UI
             if (bar == null || p == null) return;
             var f = p.Total > 0 ? Math.Min(1, (double)p.Done / p.Total) : 0;
             // 580 px is the track's width. The install stage has no real percentage, so it shows a full bar.
-            bar.Width = 580 * (p.Stage == "install" ? 1 : f);
+            Ui.SetProgress(bar, p.Stage == "install" ? 1 : f);
             switch (p.Stage)
             {
                 case "download":
